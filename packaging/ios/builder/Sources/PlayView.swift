@@ -13,6 +13,7 @@ struct PlayView: View {
             VStack(alignment: .leading, spacing: 14) {
                 PageHeader(title: "Play", caption: "Horizon builds on this iPhone. Get one, then play it right here.")
                 gameFiles
+                InstallerStatusPlate()
                 if let last = Launcher.lastError {
                     ErrorPlate(message: last) { Launcher.lastError = nil }
                 }
@@ -134,40 +135,36 @@ struct RemoteBuildRow: View {
     let build: RemoteBuild
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(build.title).font(.geist(16, .semibold)).foregroundStyle(Theme.ink(1))
-                if build.native {
-                    Text(build.mods.isEmpty ? "Native mods" : store.names(build.mods))
-                        .font(.geist(13)).foregroundStyle(Theme.accentSoft).lineLimit(2)
-                }
-                Text("\(build.date.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: Int64(build.size), countStyle: .file))")
-                    .font(.mono(11)).foregroundStyle(Theme.ink(0.5))
-            }
-            Spacer(minLength: 0)
-            if let fraction = library.progress[build.tag] {
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(fraction > 0.9 ? "Unpacking" : "\(Int(fraction * 100))%").font(.mono(12)).foregroundStyle(Theme.ink(0.75))
-                    ProgressBar(value: fraction).frame(width: 80)
-                }
-            } else {
-                Menu {
-                    ForEach(Sideload.links(build.url)) { link in
-                        Link(destination: link.url) { Label("Install as its own app: \(link.label.replacingOccurrences(of: "Open in ", with: ""))", systemImage: "arrow.down.app") }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(build.title).font(.geist(16, .semibold)).foregroundStyle(Theme.ink(1))
+                    if build.native {
+                        Text(build.mods.isEmpty ? "Native mods" : store.names(build.mods))
+                            .font(.geist(13)).foregroundStyle(Theme.accentSoft).lineLimit(2)
                     }
-                } label: {
-                    HIcon(name: "more-horizontal", size: 20).foregroundStyle(Theme.ink(0.6)).frame(width: 32, height: 38)
+                    Text("\(build.date.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: Int64(build.size), countStyle: .file))")
+                        .font(.mono(11)).foregroundStyle(Theme.ink(0.5))
                 }
-                Button {
-                    Task { await library.get(build) }
-                } label: {
-                    HStack(spacing: 6) {
-                        HIcon(name: "download-04", size: 16)
-                        Text("Get")
+                Spacer(minLength: 0)
+                if let fraction = library.progress[build.tag] {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text(fraction > 0.9 ? "Unpacking" : "\(Int(fraction * 100))%").font(.mono(12)).foregroundStyle(Theme.ink(0.75))
+                        ProgressBar(value: fraction).frame(width: 80)
                     }
+                } else {
+                    Button {
+                        Task { await library.get(build) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            HIcon(name: "download-04", size: 16)
+                            Text("Get")
+                        }
+                    }
+                    .buttonStyle(AccentButton(height: 38))
                 }
-                .buttonStyle(AccentButton(height: 38))
             }
+            SideloadCompactBar(ipaURL: build.url, fileName: "Horizon-\(build.tag).ipa")
         }
         .padding(12)
         .glass(Theme.Radius.popover)

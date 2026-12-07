@@ -38,6 +38,7 @@ final class Library: ObservableObject {
     @Published var remote: [RemoteBuild] = []
     @Published var local: [LocalBuild] = []
     @Published var progress: [String: Double] = [:]
+    @Published var ipaProgress: [String: Double] = [:]
     @Published var error: String?
     @Published var loading = false
 
@@ -129,6 +130,24 @@ final class Library: ObservableObject {
     func delete(_ build: LocalBuild) {
         try? FileManager.default.removeItem(at: Self.builds.appendingPathComponent(build.folder))
         scan()
+    }
+
+    /// Downloads an `.ipa` into a named temporary file so the iOS share sheet can hand it
+    /// directly to TrollStore, SideStore, or Files.
+    func downloadIPA(urlString: String, fileName: String) async throws -> URL {
+        guard ipaProgress[urlString] == nil, let url = URL(string: urlString) else {
+            throw Unzip.Problem(message: "That build link isn't valid.")
+        }
+        ipaProgress[urlString] = 0
+        defer { ipaProgress[urlString] = nil }
+        let temp = try await Downloader.download(url) { [weak self] fraction in
+            Task { @MainActor in self?.ipaProgress[urlString] = fraction }
+        }
+        let clean = fileName.hasSuffix(".ipa") ? fileName : "\(fileName).ipa"
+        let named = FileManager.default.temporaryDirectory.appendingPathComponent(clean)
+        try? FileManager.default.removeItem(at: named)
+        try FileManager.default.moveItem(at: temp, to: named)
+        return named
     }
 }
 

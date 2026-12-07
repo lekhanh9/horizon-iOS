@@ -93,6 +93,7 @@ struct SettingsView: View {
 
                 Color.clear.frame(height: 0).id("certificate")
                 CertificatePlate(importing: $importingCertificate, picked: $certificateFile, problem: certificateProblem)
+                InstallerStatusPlate()
 
                 AIAccounts()
 

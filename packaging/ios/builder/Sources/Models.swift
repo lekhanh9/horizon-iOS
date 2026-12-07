@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 // MARK: Horizon's mod registry (https://horizon-rust.github.io/horizon-mods/index.json)
 
@@ -283,17 +284,49 @@ struct Instance: Identifiable {
     }
 }
 
-/// The apps that install an .ipa from a link, LiveContainer first.
+/// The apps that install an .ipa from a link, TrollStore and SideStore first.
 struct Sideload: Identifiable {
+    let name: String
     let label: String
+    let scheme: String
     let url: URL
-    var id: String { label }
+    let installed: Bool
+    var id: String { scheme }
 
+    static let targets: [(name: String, scheme: String)] = [
+        ("TrollStore", "apple-magnifier"),
+        ("SideStore", "sidestore"),
+        ("LiveContainer", "livecontainer"),
+        ("AltStore", "altstore"),
+    ]
+
+    @MainActor
+    static var installedApps: [String] {
+        targets.compactMap { target in
+            guard let probe = URL(string: "\(target.scheme)://") else { return nil }
+            return UIApplication.shared.canOpenURL(probe) ? target.name : nil
+        }
+    }
+
+    @MainActor
     static func links(_ ipa: String) -> [Sideload] {
         guard let encoded = ipa.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return [] }
-        let apps = [("Open in LiveContainer", "livecontainer"), ("Open in SideStore", "sidestore"), ("Open in AltStore", "altstore")]
-        return apps.compactMap { app in
-            URL(string: "\(app.1)://install?url=\(encoded)").map { Sideload(label: app.0, url: $0) }
+        return targets.compactMap { target in
+            guard let url = URL(string: "\(target.scheme)://install?url=\(encoded)") else { return nil }
+            let probe = URL(string: "\(target.scheme)://")
+            let installed = probe.map { UIApplication.shared.canOpenURL($0) } ?? false
+            return Sideload(
+                name: target.name,
+                label: "Open in \(target.name)",
+                scheme: target.scheme,
+                url: url,
+                installed: installed
+            )
         }
+    }
+
+    @MainActor
+    static func link(scheme: String, ipa: String) -> URL? {
+        links(ipa).first { $0.scheme == scheme }?.url
     }
 }

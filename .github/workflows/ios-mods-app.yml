@@ -38,8 +38,13 @@ jobs:
         run: |
           # The newest Horizon .ipa's program, and a throwaway certificate shaped like an Apple
           # Development one (the iPhone's own check of the signature can only happen on an iPhone).
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[]|select(.tag_name|test("^ios-r[0-9]+$"))][0].tag_name')
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.ipa' --dir "$RUNNER_TEMP/ipa"
+          repo="$GITHUB_REPOSITORY"
+          tag=$(gh api "repos/$repo/releases?per_page=30" --jq '[.[]|select(.tag_name|test("^ios-r[0-9]+$"))][0].tag_name' || true)
+          if [ -z "$tag" ]; then
+            repo="meehandaniel4/horizon-iOS"
+            tag=$(gh api "repos/$repo/releases?per_page=30" --jq '[.[]|select(.tag_name|test("^ios-r[0-9]+$"))][0].tag_name')
+          fi
+          gh release download "$tag" --repo "$repo" --pattern '*.ipa' --dir "$RUNNER_TEMP/ipa"
           unzip -q "$RUNNER_TEMP"/ipa/*.ipa 'Payload/*.app/horizon-client' -d "$RUNNER_TEMP/ipa"
           cd "$RUNNER_TEMP"
           openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30 \

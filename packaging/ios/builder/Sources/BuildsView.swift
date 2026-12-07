@@ -143,54 +143,12 @@ struct BuildCard: View {
 
 struct InstallButtons: View {
     let asset: Asset
-    @State private var copied = false
-
-    private var url: URL? { URL(string: asset.browserDownloadUrl) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Menu {
-                    ForEach(Sideload.links(asset.browserDownloadUrl)) { link in
-                        Link(destination: link.url) { Label(link.label, systemImage: "arrow.down.app") }
-                    }
-                    if let url {
-                        Link(destination: url) { Label("Download in Safari", systemImage: "safari") }
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        HIcon(name: "download-04", size: 18)
-                        Text("Install")
-                    }
-                    .font(.geist(15, .semibold))
-                    .foregroundStyle(Color.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 46)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous).fill(Theme.accent))
-                }
-                if let url {
-                    ShareLink(item: url) {
-                        HIcon(name: "upload-04", size: 18).frame(width: 46, height: 46)
-                    }
-                    .foregroundStyle(Theme.ink(0.9))
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous).fill(Theme.fill(0.08)))
-                }
-                Button {
-                    UIPasteboard.general.string = asset.browserDownloadUrl
-                    copied = true
-                } label: {
-                    HIcon(name: copied ? "tick-02" : "copy-01", size: 18).frame(width: 46, height: 46)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(copied ? Theme.live : Theme.ink(0.9))
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous).fill(Theme.fill(0.08)))
-            }
-            Text("\(asset.name) · \(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file)). "
-                 + (asset.name.range(of: #"-i[0-9]+\.ipa$"#, options: .regularExpression) != nil
-                    ? "It installs as its own app, beside Horizon."
-                    : "Install it over Horizon: your worlds and game files stay."))
-                .font(.geist(12))
-                .foregroundStyle(Theme.ink(0.55))
-        }
+        let subtitle = "\(asset.name) · \(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file)). "
+            + (asset.name.range(of: #"-i[0-9]+\.ipa$"#, options: .regularExpression) != nil
+               ? "It installs as its own app, beside Horizon."
+               : "Install it over Horizon: your worlds and game files stay.")
+        SideloadBar(ipaURL: asset.browserDownloadUrl, fileName: asset.name, subtitle: subtitle)
     }
 }

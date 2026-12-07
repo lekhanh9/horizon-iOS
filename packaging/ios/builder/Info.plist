@@ -49,6 +49,14 @@
 	</array>
 	<key>HorizonRepo</key>
 	<string>@REPO@</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>apple-magnifier</string>
+		<string>sidestore</string>
+		<string>altstore</string>
+		<string>livecontainer</string>
+		<string>horizon</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
