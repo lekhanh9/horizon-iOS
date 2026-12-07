@@ -60,7 +60,16 @@ def main() -> None:
     if sha1(version_bytes) != entry["sha1"]:
         raise SystemExit("the version JSON does not match Mojang's manifest")
     out.mkdir(parents=True, exist_ok=True)
-    (out / "version.json").write_bytes(version_bytes)
+
+    # FIX 2: prefer a caller-pre-pinned version.json whose SHA-1 research-lock.json
+    # accepts. That keeps the library list horizon-prepare reads (manifest.json)
+    # and the library list we download from in sync.
+    pinned = out / "version.json"
+    if pinned.is_file() and sha1(pinned.read_bytes()) in accepted:
+        print(f"using pre-pinned version.json (sha1={sha1(pinned.read_bytes())})")
+        version_bytes = pinned.read_bytes()
+    else:
+        pinned.write_bytes(version_bytes)
     version = json.loads(version_bytes)
 
     downloads = version["downloads"]
@@ -71,10 +80,15 @@ def main() -> None:
         (downloads["server"]["url"], out / "server.jar", lock["server_sha1"]),
     ]
     for library in version["libraries"]:
-        artifact = library.get("downloads", {}).get("artifact")
+        dl = library.get("downloads", {})
+        artifact = dl.get("artifact")
         # Every platform's: a few megabytes more, and nothing the checks look for is missing.
         if artifact:
             jobs.append((artifact["url"], out / "libraries" / artifact["path"], artifact["sha1"]))
+        # FIX 1: also fetch every classifier, notably the *-natives-linux.jar
+        # files that horizon-prepare checks for but that artifact does not cover.
+        for classifier in dl.get("classifiers", {}).values():
+            jobs.append((classifier["url"], out / "libraries" / classifier["path"], classifier["sha1"]))
 
     index = version["assetIndex"]
     index_bytes = fetch(index["url"])
