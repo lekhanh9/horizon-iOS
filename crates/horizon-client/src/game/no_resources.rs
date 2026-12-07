@@ -15,6 +15,7 @@ struct Missing {
     pointer: (f64, f64),
     api: horizon_client::graphics::GraphicsApi,
     error: Option<Box<dyn std::error::Error>>,
+    suspended: bool,
     /// Where the files were looked for, to look again (iOS).
     looked_in: std::path::PathBuf,
 }
@@ -41,6 +42,7 @@ pub(super) fn show(looked_in: &std::path::Path, settings: &Settings) -> Result<(
         pointer: (0.0, 0.0),
         api: settings.horizon.api,
         error: None,
+        suspended: false,
         looked_in: looked_in.to_path_buf(),
     };
     horizon_client::hud::GUI_SCALE.store(settings.gui_scale, Ordering::Relaxed);
@@ -72,6 +74,9 @@ impl Missing {
     }
 
     fn draw(&mut self) {
+        if self.suspended {
+            return;
+        }
         super::follow_window_size(self.window.as_deref(), self.renderer.as_mut());
         let mut batch = HudBatch::new(self.size());
         self.with_ui(&mut batch, |ui| self.screen.draw(ui));
@@ -115,7 +120,12 @@ impl Missing {
 
 impl ApplicationHandler for Missing {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        self.suspended = false;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_app_suspended(false);
+        }
+        if let Some(window) = &self.window {
+            window.request_redraw();
             return;
         }
         let attributes = Window::default_attributes()
@@ -197,6 +207,10 @@ impl ApplicationHandler for Missing {
             event_loop.exit();
             return;
         }
+        if self.suspended {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         // Wake now and then for Ctrl+C in the console; redraws come with events.
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             Instant::now() + Duration::from_millis(250),
@@ -208,5 +222,18 @@ impl ApplicationHandler for Missing {
         {
             window.request_redraw();
         }
+    }
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.suspended = true;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_app_suspended(true);
+        }
+        horizon_threads::purge_allocator();
+    }
+    fn memory_warning(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.trim_memory();
+        }
+        horizon_threads::purge_allocator();
     }
 }

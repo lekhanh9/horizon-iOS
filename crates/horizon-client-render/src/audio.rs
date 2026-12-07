@@ -902,6 +902,13 @@ impl Audio {
     pub fn silent(root: &Path) -> Self {
         Self::with_output(root, false, "")
     }
+    /// Drops cached decoded sound buffers (for example on iOS memory pressure).
+    pub fn clear_cache(&self) {
+        if let Ok(mut cache) = self.backend.cache.lock() {
+            cache.entries.clear();
+            cache.bytes = 0;
+        }
+    }
     /// The output device asked for (`soundDevice`), empty for the system's default; the
     /// default plays when that one can't be opened, as in vanilla.
     pub fn device(&self) -> &str {

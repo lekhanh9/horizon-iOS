@@ -330,6 +330,15 @@ pub fn configure_allocator() {
     }
 }
 
+/// Force mimalloc to return abandoned and unused memory pages to the OS at once
+/// (used on iOS memory warnings and when the app moves to the background).
+pub fn purge_allocator() {
+    // SAFETY: `mi_collect(true)` has no pointer arguments or aliasing preconditions.
+    unsafe {
+        libmimalloc_sys::mi_collect(true);
+    }
+}
+
 /// The bytes the allocator has committed now and at its peak (mimalloc's
 /// process info), for `horizon-ctl memory`.
 pub fn allocator_commit() -> (usize, usize) {

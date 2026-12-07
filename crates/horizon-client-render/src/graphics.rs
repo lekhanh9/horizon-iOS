@@ -597,10 +597,12 @@ pub fn gpu_culling_lost() -> bool {
 /// Apple's: they share the CPU's memory bandwidth, and past it far terrain
 /// costs them more frame time than it is worth.
 pub const INTEGRATED_LOD_DISTANCE: u32 = 128;
-/// Whether `INTEGRATED_LOD_DISTANCE` applies to this adapter. Apple's GPUs
-/// are integrated too, with memory and bandwidth enough for every distance.
+/// Whether `INTEGRATED_LOD_DISTANCE` applies to this adapter. Apple desktop GPUs
+/// have unified memory large enough for any distance, while iOS devices share
+/// tight system RAM under Jetsam.
 pub fn lod_capped(info: &wgpu::AdapterInfo) -> bool {
-    info.device_type == wgpu::DeviceType::IntegratedGpu && !info.name.starts_with("Apple")
+    info.device_type == wgpu::DeviceType::IntegratedGpu
+        && (!info.name.starts_with("Apple") || cfg!(target_os = "ios"))
 }
 /// A LOD distance as far terrain uses it on this adapter.
 pub fn lod_distance_capped(distance: u32, info: &wgpu::AdapterInfo) -> u32 {
@@ -822,7 +824,7 @@ impl Default for Graphics {
             hdr_ui_brightness: 100,
             hdr_lighting: true,
             hdr_key: "key.keyboard.unknown".into(),
-            battery: false,
+            battery: cfg!(target_os = "ios"),
             shadow_cache: false,
             api: GraphicsApi::Auto,
             translucent_batching: true,
@@ -1094,7 +1096,13 @@ impl Graphics {
         // raises its server thread). Leaving two idled a core of a 4-thread
         // laptop while a world loaded: a teleport there took ~15% longer.
         let auto = horizon_threads::worker_count().saturating_sub(1).max(1);
-        if self.battery { auto.div_ceil(2) } else { auto }
+        let threads = if self.battery { auto.div_ceil(2) } else { auto };
+        // On iOS each worker holds chunk-gen / meshing scratch buffers against a tight Jetsam limit.
+        if cfg!(target_os = "ios") {
+            threads.min(2)
+        } else {
+            threads
+        }
     }
     /// The frame cap battery mode adds: 60 in a world, 30 in menus without a
     /// world or while another window has focus.
@@ -1476,7 +1484,13 @@ mod tests {
         let g = Graphics::default();
         assert_eq!(g.workers, 0);
         let cores = horizon_threads::worker_count();
-        assert_eq!(g.worker_threads(), cores.saturating_sub(1).max(1));
+        let expected = cores.saturating_sub(1).max(1);
+        let expected = if cfg!(target_os = "ios") {
+            expected.div_ceil(2).min(2)
+        } else {
+            expected
+        };
+        assert_eq!(g.worker_threads(), expected);
         // A manual count is the player's own choice, kept as asked.
         let manual = Graphics { workers: 3, ..g };
         assert_eq!(manual.worker_threads(), 3);
@@ -1485,7 +1499,9 @@ mod tests {
     #[test]
     fn battery_mode_only_lowers_the_frame_cap() {
         let mut g = Graphics::default();
-        assert_eq!(g.battery_limit(260, true, true), 260);
+        if !cfg!(target_os = "ios") {
+            assert_eq!(g.battery_limit(260, true, true), 260);
+        }
         g.battery = true;
         assert_eq!(g.battery_limit(260, true, true), 60);
         assert_eq!(g.battery_limit(30, true, true), 30);

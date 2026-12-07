@@ -62,12 +62,7 @@ the Files app or Finder/iTunes file sharing.
 
 - The PC launcher's pages: Microsoft sign-in (online servers), instances, modpacks, servers and
   the wardrobe. Single player and LAN play without them.
-- Native mods: they are Rust code the launcher compiles into the game, which an iPhone can't do.
-- An on-screen keyboard for text fields (world names, chat, server addresses).
-- The system clipboard (UIPasteboard). Copied text stays in the game for now.
-- Controllers: gilrs has no iOS backend (GameController.framework would be one).
+- Native mods: they are Rust code the launcher compiles into the game, which an iPhone can't do
+  locally (though GitHub Actions builds native-mod `.ipa` instances via `ios-native-build.yml`).
+- Controllers: gilrs has no iOS backend (`GameController.framework` would be one).
 - Preparing the resources on the device itself, without a PC and Java.
-- Memory: an iPhone gives an app far less RAM than a PC, so render distance and the worker
-  threads' share need iOS defaults.
-- The main thread's stack is 1 MB on iOS and 8 MB elsewhere. If the game crashes at startup with
-  a stack overflow, its startup has to move to a thread with a larger stack.

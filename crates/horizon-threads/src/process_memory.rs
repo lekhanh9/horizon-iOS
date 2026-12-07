@@ -32,8 +32,68 @@ pub fn resident_bytes() -> Option<u64> {
     Some(pages * u64::try_from(page).ok()?)
 }
 
-/// The memory this process holds in RAM, in bytes. iOS keeps `proc_pidinfo`
-/// private, so there it is not known.
+/// The memory this process holds in RAM, in bytes (`phys_footprint`, the
+/// Jetsam metric on iOS, via Mach `task_info(TASK_VM_INFO)`).
+#[cfg(target_os = "ios")]
+pub fn resident_bytes() -> Option<u64> {
+    const TASK_VM_INFO: u32 = 22;
+    #[repr(C)]
+    struct TaskVmInfo {
+        virtual_size: u64,
+        region_count: i32,
+        page_size: i32,
+        resident_size: u64,
+        resident_size_peak: u64,
+        device: u64,
+        device_peak: u64,
+        internal: u64,
+        internal_peak: u64,
+        external: u64,
+        external_peak: u64,
+        reusable: u64,
+        reusable_peak: u64,
+        purgeable_volatile_pmap: u64,
+        purgeable_volatile_resident: u64,
+        purgeable_volatile_virtual: u64,
+        compressed: u64,
+        compressed_peak: u64,
+        compressed_lifetime: u64,
+        phys_footprint: u64,
+        // Reserve room for newer `task_vm_info` revisions so `TASK_VM_INFO` fills
+        // everything the running iOS kernel knows without failing count checks.
+        _rest: [u64; 32],
+    }
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn task_info(
+            target_task: u32,
+            flavor: u32,
+            task_info_out: *mut i32,
+            task_info_out_cnt: *mut u32,
+        ) -> i32;
+    }
+    // SAFETY: `info` is zeroed plain C memory and `count` holds its `u32` word length.
+    unsafe {
+        let mut info: TaskVmInfo = std::mem::zeroed();
+        let mut count = (std::mem::size_of::<TaskVmInfo>() / std::mem::size_of::<u32>()) as u32;
+        let kr = task_info(
+            mach_task_self_,
+            TASK_VM_INFO,
+            (&raw mut info).cast(),
+            &mut count,
+        );
+        if kr != 0 {
+            return None;
+        }
+        if count >= 38 && info.phys_footprint > 0 {
+            Some(info.phys_footprint)
+        } else {
+            Some(info.resident_size)
+        }
+    }
+}
+
+/// The memory this process holds in RAM, in bytes. `proc_pidinfo` is public on macOS.
 #[cfg(target_os = "macos")]
 pub fn resident_bytes() -> Option<u64> {
     let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
@@ -57,7 +117,7 @@ pub fn resident_bytes() -> Option<u64> {
     windows,
     target_os = "linux",
     target_os = "android",
-    target_os = "macos"
+    target_vendor = "apple"
 )))]
 pub fn resident_bytes() -> Option<u64> {
     None

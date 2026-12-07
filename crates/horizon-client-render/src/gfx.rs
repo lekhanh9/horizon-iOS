@@ -1415,6 +1415,9 @@ pub struct Renderer {
     readback: readback::Readback,
     pub info: wgpu::AdapterInfo,
     pub suspended: bool,
+    /// True while the OS suspended the app (for example iOS backgrounding), kept
+    /// separate from `suspended` (which tracks zero-area window sizes on resize).
+    app_suspended: bool,
     /// Consecutive frames whose surface acquisition failed validation. The
     /// first gets the swapchain a fresh configuration; later ones reattach
     /// the window, as a lost surface does.
@@ -4728,6 +4731,7 @@ impl Renderer {
             readback: readback::Readback::default(),
             info,
             suspended: !drawable_size(size.width, size.height, max_side),
+            app_suspended: false,
             acquire_validation_failures: 0,
             surface_unconfigured: false,
             drawn_sections: 0,
@@ -4972,6 +4976,25 @@ impl Renderer {
             self.config.present_mode = mode;
             self.configure_surface();
         }
+    }
+    /// Marks the app as suspended in the background (so Metal/GPU work pauses until
+    /// `resumed` clears it), waiting for any in-flight queue submissions first.
+    pub fn set_app_suspended(&mut self, suspended: bool) {
+        self.app_suspended = suspended;
+        if suspended {
+            self.wait_submissions();
+        }
+    }
+    /// Reclaim empty GPU arena pages and flush completed GPU work on memory pressure.
+    pub fn trim_memory(&mut self) {
+        self.wait_submissions();
+        self.graveyard.add(self.arena.trim());
+        if let Some(arena) = &mut self.translucent_arena {
+            self.graveyard.add(arena.trim());
+        }
+        self.graveyard.add(self.sorted_indices.trim());
+        arena::free_later(self.graveyard.advance());
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
     /// Follows the window to `width` x `height`. A size the swapchain can't take
     /// ([`drawable_size`]) keeps the last one and draws nothing until the next.
@@ -7061,7 +7084,7 @@ impl Renderer {
                 None => self.arena.has_page(key),
             });
         }
-        if self.suspended {
+        if self.suspended || self.app_suspended {
             return Ok(false);
         }
         let started = Instant::now();

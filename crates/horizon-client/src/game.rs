@@ -2552,6 +2552,9 @@ struct Game<'a> {
     /// accounts), in place of the process's (P1's) for its connections and skin.
     split_auth: Option<std::sync::Arc<horizon_client::auth::AuthSession>>,
     focused: bool,
+    /// True while the OS suspended the app (e.g. iOS backgrounding), so Metal
+    /// submissions and redraw requests stop until `resumed`.
+    app_suspended: bool,
     /// Whether the window currently accepts input method events.
     ime_allowed: bool,
     /// The candidate window's area last given to the window, in pixels.
@@ -17573,7 +17576,13 @@ fn autosave_interval(rate: f32) -> i64 {
 }
 impl ApplicationHandler for Game<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        self.app_suspended = false;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_app_suspended(false);
+        }
+        if let Some(window) = &self.window {
+            self.previous = Instant::now();
+            window.request_redraw();
             return;
         }
         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
@@ -17677,8 +17686,53 @@ impl ApplicationHandler for Game<'_> {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.app_suspended {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         follow_window_size(self.window.as_deref(), self.renderer.as_mut());
         self.idle(event_loop);
+    }
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.app_suspended = true;
+        self.physical_keys.clear();
+        self.physical_buttons.clear();
+        self.drag_button = None;
+        if self.screen == Screen::Playing
+            && self.player.is_some()
+            && !self.options.no_pause
+            && self.title.is_none()
+            && self.book.is_none()
+            && self.sign_edit.is_none()
+            && !self.dialog_open()
+        {
+            self.capture(false);
+            self.screen = Screen::Paused;
+        }
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_app_suspended(true);
+        }
+        horizon_threads::purge_allocator();
+    }
+    fn memory_warning(&mut self, _event_loop: &ActiveEventLoop) {
+        let fmt = |bytes: Option<u64>| {
+            bytes.map_or_else(
+                || "unknown".to_owned(),
+                |b| format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0)),
+            )
+        };
+        let before = horizon_threads::process_memory::resident_bytes();
+        self.audio.clear_cache();
+        if let Some(renderer) = &mut self.renderer {
+            renderer.trim_memory();
+        }
+        horizon_threads::purge_allocator();
+        let after = horizon_threads::process_memory::resident_bytes();
+        log::warn!(
+            "Horizon: OS memory warning (footprint before={}, after={})",
+            fmt(before),
+            fmt(after)
+        );
     }
     /// The application is ending. On macOS, Quit (Cmd+Q) ends it through
     /// applicationWillTerminate without a CloseRequested; vanilla's GLFW
@@ -18934,6 +18988,9 @@ impl Game<'_> {
                     self.mapped_key_event(key, event.state == ElementState::Pressed, event.repeat)?;
                 }
                 WindowEvent::RedrawRequested => {
+                    if self.app_suspended {
+                        return Ok(());
+                    }
                     horizon_client::spans::time("recover_device", || self.recover_device())?;
                     self.observe_fullscreen();
                     self.sync_ime();
@@ -19459,6 +19516,7 @@ impl<'a> Game<'a> {
             split_hud: Default::default(),
             split_auth: None,
             focused: true,
+            app_suspended: false,
             ime_allowed: false,
             ime_area: None,
             focus_lost: None,
@@ -21678,6 +21736,7 @@ struct Loading {
     ui_at: Option<Instant>,
     title_drawn: bool,
     menu: startup_menu::StartupMenu,
+    suspended: bool,
     error: Option<Box<dyn std::error::Error>>,
 }
 /// How long the handoff waits for the first title frame before building the
@@ -21693,7 +21752,12 @@ impl Loading {
             || self.ui_at.is_none_or(|at| at.elapsed() >= TITLE_FRAME_WAIT)
     }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        self.suspended = false;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_app_suspended(false);
+        }
+        if let Some(window) = &self.window {
+            window.request_redraw();
             return;
         }
         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
@@ -21831,6 +21895,10 @@ impl Loading {
         self.ui_at = Some(Instant::now());
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.suspended {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         follow_window_size(self.window.as_deref(), self.renderer.as_mut());
         // The loop may run once more after exit(): keep the first error, the
         // one that ended loading.
@@ -21859,6 +21927,9 @@ impl Loading {
         event_loop.set_control_flow(ControlFlow::Poll);
     }
     fn draw(&mut self) {
+        if self.suspended {
+            return;
+        }
         let Some(size) = self
             .renderer
             .as_ref()
@@ -22035,6 +22106,9 @@ impl ApplicationHandler for App {
             }
             App::Loading(loading) => {
                 loading.about_to_wait(event_loop);
+                if loading.suspended {
+                    return;
+                }
                 if loading.error.is_some() {
                     event_loop.exit();
                     return;
@@ -22069,6 +22143,29 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
         if let App::Ready(game) = self {
             game.exiting(event_loop);
+        }
+    }
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        match self {
+            App::Loading(loading) => {
+                loading.suspended = true;
+                if let Some(renderer) = &mut loading.renderer {
+                    renderer.set_app_suspended(true);
+                }
+                horizon_threads::purge_allocator();
+            }
+            App::Ready(game) => game.suspended(event_loop),
+        }
+    }
+    fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
+        match self {
+            App::Loading(loading) => {
+                if let Some(renderer) = &mut loading.renderer {
+                    renderer.trim_memory();
+                }
+                horizon_threads::purge_allocator();
+            }
+            App::Ready(game) => game.memory_warning(event_loop),
         }
     }
 }
@@ -22235,6 +22332,7 @@ fn run_loading(
         ui_at: None,
         title_drawn: false,
         menu,
+        suspended: false,
         error: None,
     };
     let mut app = App::Loading(Box::new(loading));
