@@ -26,6 +26,8 @@ pub enum Action {
     Quit,
     /// Look for the files again (iOS, where they are copied in by hand).
     Check,
+    /// Read a zip URL or private GitHub repo config from the clipboard and download it.
+    PasteSource,
 }
 
 pub struct NoResources {
@@ -73,12 +75,29 @@ impl NoResources {
             .into_iter()
             .map(get)
             .collect(),
-            buttons: vec![(get("horizon.mobile.check"), Action::Check)],
+            buttons: vec![
+                (get("horizon.mobile.check"), Action::Check),
+                ("Download from Clipboard".to_owned(), Action::PasteSource),
+            ],
             small: vec![
                 get("horizon.mobile.looked_in").replace("{path}", &shown.display().to_string()),
                 get("horizon.mobile.logs"),
             ],
             column: f32::INFINITY,
+        }
+    }
+
+    /// Updates the status text shown while downloading/extracting `horizon-resources.zip`.
+    pub fn set_status(&mut self, message: impl Into<String>, busy: bool) {
+        self.paragraphs = vec![message.into()];
+        if busy {
+            self.buttons.clear();
+        } else {
+            let get = crate::lang::get;
+            self.buttons = vec![
+                (get("horizon.mobile.check"), Action::Check),
+                ("Download from Clipboard".to_owned(), Action::PasteSource),
+            ];
         }
     }
 

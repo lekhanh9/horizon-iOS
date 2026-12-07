@@ -149,6 +149,26 @@ final class Library: ObservableObject {
         try FileManager.default.moveItem(at: temp, to: named)
         return named
     }
+
+    /// Unpacks a downloaded `horizon-resources.zip` into `Documents/resources/`, keeping the
+    /// `.zip` in `Documents/horizon-resources.zip` if requested so it can be shared to Horizon.
+    func installResources(from zipURL: URL, keepCopy: Bool = true) async throws -> URL {
+        let staging = Self.documents.appendingPathComponent(".resources.part")
+        let target = Self.documents.appendingPathComponent("resources")
+        try? FileManager.default.removeItem(at: staging)
+        _ = try await Task.detached(priority: .userInitiated) {
+            try Unzip.resources(from: zipURL, into: staging)
+        }.value
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.moveItem(at: staging, to: target)
+        let kept = Self.documents.appendingPathComponent("horizon-resources.zip")
+        if keepCopy && zipURL != kept {
+            try? FileManager.default.removeItem(at: kept)
+            try? FileManager.default.moveItem(at: zipURL, to: kept)
+        }
+        objectWillChange.send()
+        return kept
+    }
 }
 
 /// One file download with progress.
@@ -158,13 +178,25 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
 
     private init(progress: @escaping (Double) -> Void) { self.progress = progress }
 
-    static func download(_ url: URL, progress: @escaping (Double) -> Void) async throws -> URL {
+    static func download(
+        _ url: URL,
+        token: String? = nil,
+        accept: String? = nil,
+        progress: @escaping (Double) -> Void
+    ) async throws -> URL {
         let downloader = Downloader(progress: progress)
         let session = URLSession(configuration: .default, delegate: downloader, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url)
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if let accept {
+            request.setValue(accept, forHTTPHeaderField: "Accept")
+        }
         return try await withCheckedThrowingContinuation { done in
             downloader.done = done
-            session.downloadTask(with: url).resume()
+            session.downloadTask(with: request).resume()
         }
     }
 
@@ -208,18 +240,41 @@ enum Unzip {
 
     /// The .app's folder name and the bytes written.
     static func app(from ipa: URL, into folder: URL) throws -> (String, Int64) {
-        let data = try Data(contentsOf: ipa, options: .alwaysMapped)
+        var appName: String?
+        let written = try extract(from: ipa, into: folder) { name in
+            let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count >= 2, parts[0] == "Payload", parts[1].hasSuffix(".app") else { return nil }
+            appName = appName ?? String(parts[1])
+            return parts.dropFirst(1).joined(separator: "/")
+        }
+        guard let appName else { throw Problem(message: "there's no app in the .ipa") }
+        return (appName, written)
+    }
+
+    /// Unpacks `horizon-resources.zip` (entries under `resources/` or root) into `folder`.
+    static func resources(from archive: URL, into folder: URL) throws -> Int64 {
+        var sawManifest = false
+        let written = try extract(from: archive, into: folder) { name in
+            let rel = name.hasPrefix("resources/") ? String(name.dropFirst("resources/".count)) : name
+            if rel == "horizon-resources.json" { sawManifest = true }
+            return rel.isEmpty ? nil : rel
+        }
+        guard sawManifest else { throw Problem(message: "the zip has no horizon-resources.json") }
+        return written
+    }
+
+    private static func extract(from archive: URL, into folder: URL, mapPath: (String) -> String?) throws -> Int64 {
+        let data = try Data(contentsOf: archive, options: .alwaysMapped)
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        var appName: String?
         var written: Int64 = 0
         try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             func u16(_ at: Int) throws -> Int {
-                guard at >= 0, at + 2 <= raw.count else { throw Problem(message: "the .ipa is cut short") }
+                guard at >= 0, at + 2 <= raw.count else { throw Problem(message: "the archive is cut short") }
                 return Int(raw.loadUnaligned(fromByteOffset: at, as: UInt16.self).littleEndian)
             }
             func u32(_ at: Int) throws -> Int {
-                guard at >= 0, at + 4 <= raw.count else { throw Problem(message: "the .ipa is cut short") }
+                guard at >= 0, at + 4 <= raw.count else { throw Problem(message: "the archive is cut short") }
                 return Int(raw.loadUnaligned(fromByteOffset: at, as: UInt32.self).littleEndian)
             }
             // The end of the central directory, within the last 64 KiB.
@@ -229,11 +284,11 @@ enum Unzip {
                 if try u32(at) == 0x0605_4b50 { end = at; break }
                 at -= 1
             }
-            guard end >= 0 else { throw Problem(message: "the .ipa isn't a zip") }
+            guard end >= 0 else { throw Problem(message: "the file isn't a zip") }
             let count = try u16(end + 10)
             var entry = try u32(end + 16)
             for _ in 0..<count {
-                guard try u32(entry) == 0x0201_4b50 else { throw Problem(message: "the .ipa's directory is damaged") }
+                guard try u32(entry) == 0x0201_4b50 else { throw Problem(message: "the zip directory is damaged") }
                 let method = try u16(entry + 10)
                 let packed = try u32(entry + 20)
                 let size = try u32(entry + 24)
@@ -244,18 +299,15 @@ enum Unzip {
                 let local = try u32(entry + 42)
                 guard entry + 46 + nameLength <= raw.count,
                       let name = String(bytes: raw[(entry + 46)..<(entry + 46 + nameLength)], encoding: .utf8) else {
-                    throw Problem(message: "the .ipa's directory is damaged")
+                    throw Problem(message: "the zip directory is damaged")
                 }
                 entry += 46 + nameLength + extra + comment
-                // Only the app: Payload/<name>.app/…; no links, no paths that climb out.
                 let parts = name.split(separator: "/", omittingEmptySubsequences: false)
-                guard parts.count >= 2, parts[0] == "Payload", parts[1].hasSuffix(".app") else { continue }
                 if parts.contains(where: { $0 == ".." || $0 == "." }) || name.hasPrefix("/") {
-                    throw Problem(message: "the .ipa has an unsafe path: \(name)")
+                    throw Problem(message: "the zip has an unsafe path: \(name)")
                 }
                 if (attributes >> 16) & 0o170000 == 0o120000 { continue }
-                appName = appName ?? String(parts[1])
-                let relative = parts.dropFirst(1).joined(separator: "/")
+                guard let relative = mapPath(name) else { continue }
                 let to = folder.appendingPathComponent(relative)
                 if name.hasSuffix("/") {
                     try fm.createDirectory(at: to, withIntermediateDirectories: true)
@@ -263,9 +315,9 @@ enum Unzip {
                 }
                 try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let header = local
-                guard try u32(header) == 0x0403_4b50 else { throw Problem(message: "the .ipa is damaged at \(name)") }
+                guard try u32(header) == 0x0403_4b50 else { throw Problem(message: "the zip is damaged at \(name)") }
                 let start = try header + 30 + u16(header + 26) + u16(header + 28)
-                guard start + packed <= raw.count else { throw Problem(message: "the .ipa is cut short at \(name)") }
+                guard start + packed <= raw.count else { throw Problem(message: "the zip is cut short at \(name)") }
                 let source = UnsafeRawBufferPointer(rebasing: raw[start..<(start + packed)])
                 var out = Data(count: size)
                 switch method {
@@ -287,7 +339,6 @@ enum Unzip {
                 written += Int64(size)
             }
         }
-        guard let appName else { throw Problem(message: "there's no app in the .ipa") }
-        return (appName, written)
+        return written
     }
 }

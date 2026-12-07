@@ -22055,15 +22055,17 @@ impl Loading {
     }
 }
 
-/// The application: the loading screen until the resources are ready, then
-/// the game itself, on the same event loop and window.
+/// The application: missing-resources setup (when needed), the loading screen
+/// until the resources are ready, then the game itself, on the same event loop.
 enum App {
+    Missing(Box<no_resources::Missing>),
     Loading(Box<Loading>),
     Ready(Box<split::Split<'static>>),
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         match self {
+            App::Missing(missing) => missing.resumed(event_loop),
             App::Loading(loading) => loading.resumed(event_loop),
             App::Ready(game) => game.resumed(event_loop),
         }
@@ -22083,6 +22085,7 @@ impl ApplicationHandler for App {
             return;
         }
         match self {
+            App::Missing(missing) => missing.window_event(event_loop, id, event),
             App::Loading(loading) => loading.window_event(event_loop, id, event),
             App::Ready(game) => game.window_event(event_loop, id, event),
         }
@@ -22095,6 +22098,7 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         enum Step {
             Waiting,
+            Loaded(Box<Loading>),
             Ready(Box<split::Split<'static>>),
             Done,
             Failed(Box<dyn std::error::Error>),
@@ -22103,6 +22107,34 @@ impl ApplicationHandler for App {
             App::Ready(game) => {
                 game.about_to_wait(event_loop);
                 return;
+            }
+            App::Missing(missing) => {
+                missing.about_to_wait(event_loop);
+                if missing.error.is_some() {
+                    event_loop.exit();
+                    return;
+                }
+                if missing.ready
+                    && let Some(launch) = missing.launch.take()
+                {
+                    let root = missing.looked_in.clone();
+                    match prepare_client_session(&launch.options, &root).and_then(|settings| {
+                        start_loading_state(
+                            launch.options,
+                            settings,
+                            root,
+                            None,
+                            launch.started,
+                            missing.window.take(),
+                            missing.renderer.take(),
+                        )
+                    }) {
+                        Ok(loading) => Step::Loaded(Box::new(loading)),
+                        Err(e) => Step::Failed(e),
+                    }
+                } else {
+                    Step::Waiting
+                }
             }
             App::Loading(loading) => {
                 loading.about_to_wait(event_loop);
@@ -22130,11 +22162,14 @@ impl ApplicationHandler for App {
         };
         match step {
             Step::Waiting => {}
+            Step::Loaded(loading) => *self = App::Loading(loading),
             Step::Ready(game) => *self = App::Ready(game),
             Step::Done => event_loop.exit(),
             Step::Failed(e) => {
-                if let App::Loading(loading) = self {
-                    loading.error = Some(e);
+                match self {
+                    App::Missing(missing) => missing.error = Some(e),
+                    App::Loading(loading) => loading.error = Some(e),
+                    App::Ready(_) => {}
                 }
                 event_loop.exit();
             }
@@ -22147,6 +22182,7 @@ impl ApplicationHandler for App {
     }
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         match self {
+            App::Missing(missing) => missing.suspended(event_loop),
             App::Loading(loading) => {
                 loading.suspended = true;
                 if let Some(renderer) = &mut loading.renderer {
@@ -22159,6 +22195,7 @@ impl ApplicationHandler for App {
     }
     fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
         match self {
+            App::Missing(missing) => missing.memory_warning(event_loop),
             App::Loading(loading) => {
                 if let Some(renderer) = &mut loading.renderer {
                     renderer.trim_memory();
@@ -22297,22 +22334,26 @@ fn unclean_start_recovery(settings: &mut Settings) -> bool {
     unclean
 }
 
-/// The ordinary launch: load the resources on a worker while the window shows
-/// the loading screen, then swap in the game on the main thread.
-fn run_loading(
+fn start_loading_state(
     options: Options,
     settings: Settings,
     vanilla_root: PathBuf,
     pack_error: Option<String>,
     started: Instant,
-) -> Result<()> {
+    window: Option<Arc<Window>>,
+    renderer: Option<Renderer>,
+) -> Result<Loading> {
+    if let Some(w) = &window {
+        horizon_client::telemetry::note_display(w);
+        horizon_client::hud::GUI_SCALE.store(settings.gui_scale, Ordering::Relaxed);
+    }
     let progress = Progress::new();
     let (receiver, loader) =
         startup_menu::spawn_loader(&options, &settings, &vanilla_root, started, &progress)?;
     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
-    let loading = Loading {
-        window: None,
-        renderer: None,
+    Ok(Loading {
+        window,
+        renderer,
         boot: horizon_client::hud::HudAtlas::boot(),
         gui: None,
         settings,
@@ -22334,14 +22375,17 @@ fn run_loading(
         menu,
         suspended: false,
         error: None,
-    };
-    let mut app = App::Loading(Box::new(loading));
+    })
+}
+
+fn run_app_loop(mut app: App) -> Result<()> {
     let result = EventLoop::new()?.run_app(&mut BigStack(&mut app));
     narrator::stop();
     match &mut app {
         // Ready: splitscreen around P1's game.
         App::Ready(split) => leave_fullscreen_after(&result, &mut split.host.settings),
         App::Loading(loading) => leave_fullscreen_after(&result, &mut loading.settings),
+        App::Missing(_) => {}
     }
     result?;
     horizon_client::discord_presence::stop();
@@ -22357,8 +22401,77 @@ fn run_loading(
                 return Err(e);
             }
         }
+        App::Missing(missing) => {
+            if let Some(e) = missing.error {
+                return Err(e);
+            }
+        }
     }
     Ok(())
+}
+
+/// The ordinary launch: load the resources on a worker while the window shows
+/// the loading screen, then swap in the game on the main thread.
+fn run_loading(
+    options: Options,
+    settings: Settings,
+    vanilla_root: PathBuf,
+    pack_error: Option<String>,
+    started: Instant,
+) -> Result<()> {
+    let loading =
+        start_loading_state(options, settings, vanilla_root, pack_error, started, None, None)?;
+    run_app_loop(App::Loading(Box::new(loading)))
+}
+
+fn prepare_client_session(options: &Options, vanilla_root: &std::path::Path) -> Result<Settings> {
+    // Someone is playing: the anonymous ping behind the launcher's "N playing now", and the
+    // official server in their list (servers.dat in the game folder, the working directory). Not
+    // for a server, a benchmark, a run that quits by itself, a harness's fixture or a run that
+    // horizon-ctl drives: those start in a source checkout and wrote the list there.
+    if !options.offscreen && !synchronous_startup(options) {
+        horizon_client::heartbeat::start();
+        let player_dir = horizon_client::logging::player_dir();
+        if let Err(e) = horizon_client::multiplayer::add_official_server(&player_dir) {
+            log::warn!("could not add the official server to servers.dat: {e}");
+        }
+        if let Err(e) = horizon_client::multiplayer::add_partner_servers(&player_dir) {
+            log::warn!("could not add the partner servers to servers.dat: {e}");
+        }
+    }
+    mods::register_components(vanilla_root)?;
+    mods::register_standalone_models();
+    let mut early_settings = Settings::load(&Game::options_path());
+    // Minecraft.<init>: read the last start's flag, then mark this one as not
+    // finished until onGameLoadFinished. A dedicated server has no options.txt.
+    if options.execution_role.is_client() {
+        if unclean_start_recovery(&mut early_settings) {
+            log::warn!(
+                "Detected unexpected shutdown during last game startup: resetting fullscreen mode"
+            );
+        }
+        early_settings.file.set(
+            "startedCleanly",
+            horizon_client::options_file::V::Bool(false),
+        );
+        early_settings.save(&Game::options_path());
+    }
+    // Minecraft's constructor opens the narrator; a server has none.
+    if options.execution_role.is_client() {
+        narrator::start(&early_settings);
+    }
+    // "Playing Horizon" on Discord: never for a server; an automated run only talks to a test's fake Discord.
+    if options.dedicated.is_none() {
+        let automated = options.benchmark.is_some()
+            || options.offscreen
+            || options.frames.is_some()
+            || options.world_frames.is_some();
+        horizon_client::discord_presence::start(early_settings.extras.discord_presence, automated);
+    }
+    // Snapshots of derived tables live in the game folder, never beside the
+    // shared resources.
+    Behaviours::set_cache_dir(std::env::current_dir()?.join(".horizon-cache"));
+    Ok(early_settings)
 }
 
 pub use launch_api::{UsageError, exit_code};
@@ -22414,61 +22527,22 @@ pub fn run_with() -> Result<()> {
     let vanilla_root = options.resources.clone();
     if let Some(error) = missing_resources(&vanilla_root) {
         // The game build started by hand (the release's zip), not by the
-        // launcher: a window says where to get it. Scripts and servers get
-        // the error.
+        // launcher: a window lets the player auto-download/extract or shows where
+        // to get them, then continues into the game in the same event loop.
         if !options.offscreen && !synchronous_startup(&options) {
             log::error!("Horizon: {error}");
             let settings = Settings::load(&Game::options_path());
-            return no_resources::show(&vanilla_root, &settings);
+            horizon_client::hud::GUI_SCALE.store(settings.gui_scale, Ordering::Relaxed);
+            let missing = no_resources::Missing::new(
+                &vanilla_root,
+                &settings,
+                Some(no_resources::MissingLaunch { options, started }),
+            )?;
+            return run_app_loop(App::Missing(Box::new(missing)));
         }
         return Err(error.into());
     }
-    // Someone is playing: the anonymous ping behind the launcher's "N playing now", and the
-    // official server in their list (servers.dat in the game folder, the working directory). Not
-    // for a server, a benchmark, a run that quits by itself, a harness's fixture or a run that
-    // horizon-ctl drives: those start in a source checkout and wrote the list there.
-    if !options.offscreen && !synchronous_startup(&options) {
-        horizon_client::heartbeat::start();
-        let player_dir = horizon_client::logging::player_dir();
-        if let Err(e) = horizon_client::multiplayer::add_official_server(&player_dir) {
-            log::warn!("could not add the official server to servers.dat: {e}");
-        }
-        if let Err(e) = horizon_client::multiplayer::add_partner_servers(&player_dir) {
-            log::warn!("could not add the partner servers to servers.dat: {e}");
-        }
-    }
-    mods::register_components(&vanilla_root)?;
-    mods::register_standalone_models();
-    let mut early_settings = Settings::load(&Game::options_path());
-    // Minecraft.<init>: read the last start's flag, then mark this one as not
-    // finished until onGameLoadFinished. A dedicated server has no options.txt.
-    if options.execution_role.is_client() {
-        if unclean_start_recovery(&mut early_settings) {
-            log::warn!(
-                "Detected unexpected shutdown during last game startup: resetting fullscreen mode"
-            );
-        }
-        early_settings.file.set(
-            "startedCleanly",
-            horizon_client::options_file::V::Bool(false),
-        );
-        early_settings.save(&Game::options_path());
-    }
-    // Minecraft's constructor opens the narrator; a server has none.
-    if options.execution_role.is_client() {
-        narrator::start(&early_settings);
-    }
-    // "Playing Horizon" on Discord: never for a server; an automated run only talks to a test's fake Discord.
-    if options.dedicated.is_none() {
-        let automated = options.benchmark.is_some()
-            || options.offscreen
-            || options.frames.is_some()
-            || options.world_frames.is_some();
-        horizon_client::discord_presence::start(early_settings.extras.discord_presence, automated);
-    }
-    // Snapshots of derived tables live in the game folder, never beside the
-    // shared resources.
-    Behaviours::set_cache_dir(std::env::current_dir()?.join(".horizon-cache"));
+    let mut early_settings = prepare_client_session(&options, &vanilla_root)?;
     if !synchronous_startup(&options) {
         return run_loading(options, early_settings, vanilla_root, None, started);
     }

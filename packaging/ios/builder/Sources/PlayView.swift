@@ -5,6 +5,7 @@ struct PlayView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var library: Library
     @State private var deleting: LocalBuild?
+    @State private var showPrepare = false
 
     private var available: [RemoteBuild] { library.remote.filter { !library.isLocal($0) } }
 
@@ -43,6 +44,7 @@ struct PlayView: View {
         }
         .refreshable { await library.refresh(gitHub: store.gitHubClient) }
         .task { if library.remote.isEmpty { await library.refresh(gitHub: store.gitHubClient) } }
+        .sheet(isPresented: $showPrepare) { AutoPrepareSheet() }
         .confirmationDialog("Delete \(deleting?.title ?? "this build")?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -63,8 +65,18 @@ struct PlayView: View {
             }
             Text(library.hasGameFiles
                  ? "Every build shares them, with your worlds, mods and packs, in Files → On My iPhone → Horizon Mods."
-                 : "Copy the resources folder (from horizon-resources.zip) into Files → On My iPhone → Horizon Mods, as you did for Horizon. Every build shares it, with your worlds, mods and packs.")
+                 : "Auto-prepare horizon-resources.zip in a private GitHub repo, or copy resources/ into Files → On My iPhone → Horizon Mods.")
                 .font(.geist(13)).foregroundStyle(Theme.ink(0.7))
+            Button {
+                showPrepare = true
+            } label: {
+                HStack(spacing: 6) {
+                    HIcon(name: "download-04", size: 16)
+                    Text(library.hasGameFiles ? "Sync or send game files to Horizon" : "Auto-prepare game files on GitHub")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(QuietButton())
         }
     }
 }
