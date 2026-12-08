@@ -1441,7 +1441,7 @@ fn server_fields_edit_at_their_cursor() {
     f.title.type_text("one two");
     // Ctrl+Backspace deletes the word before the caret.
     f.title.field_key(KeyCode::Backspace, true, false);
-    let Mode::Multiplayer(crate::multiplayer::Screen::Direct { address }) = &f.title.mode else {
+    let Mode::Multiplayer(crate::multiplayer::Screen::Direct { address, .. }) = &f.title.mode else {
         panic!("direct");
     };
     assert_eq!(address, "one ");
