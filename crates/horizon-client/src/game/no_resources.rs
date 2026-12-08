@@ -552,11 +552,12 @@ fn download_from_source(
         if let Some(tok) = token {
             req = req.set("Authorization", &format!("Bearer {tok}"));
         }
+        // FIX: ureq 2.x — use into_json() (the `json` feature) instead of
+        // ureq 3.x's body_mut().read_json().
         let body: serde_json::Value = req
             .call()
             .map_err(|e| format!("GitHub API error: {e}"))?
-            .body_mut()
-            .read_json()
+            .into_json()
             .map_err(|e| format!("GitHub JSON parse error: {e}"))?;
         let releases = body.as_array().ok_or("No releases found in repository")?;
         let asset = releases
