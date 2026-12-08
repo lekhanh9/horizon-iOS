@@ -103,7 +103,7 @@ impl Game<'_> {
         if !TOUCH_CONTROLS
             || self.pad.mod_browser.is_some()
             || (self.pad.touch.editing() && !self.pad_in_menu())
-            || (index == 2 && self.player.is_none())
+            || (index == 2 && self.player.is_none() && !self.ime_allowed)
         {
             return None;
         }
@@ -150,7 +150,7 @@ impl Game<'_> {
             draw_icon(batch, atlas, &icons::MOUSE, area, INK);
         }
         if let Some(area) = self.touch_fixed_button(batch, 2) {
-            let face = if self.screen == Screen::Chat {
+            let face = if self.screen == Screen::Chat || self.ime_allowed {
                 0xc040_8050
             } else {
                 0xc020_2020
@@ -166,14 +166,18 @@ impl Game<'_> {
         if !self.pad.touch.virtual_mouse || !TOUCH_CONTROLS || self.player.is_none() {
             return;
         }
-        let (x, y) = horizon_client::pad_cursor::origin(self.cursor);
+        const CURSOR_SIZE: f32 = 28.0;
+        let (x, y) = (
+            self.cursor.0 - CURSOR_SIZE / 2.0,
+            self.cursor.1 - CURSOR_SIZE / 2.0,
+        );
         batch.sprite_scaled(
             &self.gui.atlas,
             horizon_client::pad_cursor::SPRITE,
             x,
             y,
-            horizon_client::pad_cursor::DRAWN,
-            horizon_client::pad_cursor::DRAWN,
+            CURSOR_SIZE,
+            CURSOR_SIZE,
             u32::MAX,
         );
     }
@@ -237,6 +241,8 @@ impl Game<'_> {
                 self.close_chat(super::chat::ChatExit::Intentional);
             } else if self.screen == Screen::Playing {
                 self.open_chat_method("");
+            } else if let Some(title) = &mut self.title {
+                title.ime_return();
             }
             self.sync_ime();
             self.last_input = Instant::now();

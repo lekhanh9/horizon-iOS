@@ -1524,6 +1524,15 @@ impl Screen {
         saves: &Path,
     ) -> Outcome {
         let (w, h) = size;
+        // Clicking a control leaves the text box behind, including the
+        // keyboard while a save or connection is starting.
+        if id.is_some() {
+            match self {
+                Self::Edit { focus, .. } | Self::Friend { focus, .. } => *focus = 2,
+                Self::Direct { focus, .. } => *focus = false,
+                _ => {}
+            }
+        }
         match (&mut *self, id) {
             (
                 Self::List {
@@ -1759,11 +1768,20 @@ impl Screen {
                 let (Self::Edit { focus, .. } | Self::Friend { focus, .. }) = self else {
                     unreachable!()
                 };
+                // A tap away from either field hides the iOS keyboard. A tap
+                // on a field below gives that field the focus again.
+                *focus = 2;
                 for (i, fy) in [(0u8, boxes[0]), (1, boxes[1])] {
                     if y >= fy && y < fy + 20.0 && (half(w) - 100.0..half(w) + 100.0).contains(&x) {
                         *focus = i;
                     }
                 }
+            }
+            (Self::Direct { focus, .. }, None) => {
+                // Tapping elsewhere dismisses the keyboard; the address box
+                // itself reopens it after Done or an outside tap.
+                *focus = (half(w) - 100.0..half(w) + 100.0).contains(&x)
+                    && (116.0..136.0).contains(&y);
             }
             _ => {}
         }
