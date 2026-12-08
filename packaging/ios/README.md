@@ -10,6 +10,9 @@ In a world, the Esc button (top left) is the keyboard's Escape: playing, it open
 (Save and Quit leaves the world); over an inventory, a crafting table or chat, it closes it. The F3
 button shows the debug screen. A tap away from the on-screen keyboard puts it away.
 
+A connected mouse or trackpad moves the pointer through menus and settings. In a world, moving it
+turns the view; its buttons use the usual mouse actions.
+
 **Get mods** (top right of the title screen) opens Horizon's registry (playhorizon.dev/mods): content
 mods, resource packs and shader packs install from there, each file checked as the launcher checks it
 (size, SHA-256, signature, manifest). A new mod loads the next time Horizon starts; a pack is picked in

@@ -18228,6 +18228,24 @@ impl Game<'_> {
                         let b = HudBatch::new([r.config.width, r.config.height]);
                         let previous = self.cursor;
                         self.cursor = (position.x as f32 / b.scale, position.y as f32 / b.scale);
+                        // iOS delivers a mouse as absolute cursor positions,
+                        // but the captured in-game pointer is virtual. Turn
+                        // those deltas into the relative motion consumed by
+                        // MouseHandler so an external mouse can aim in-world.
+                        #[cfg(target_os = "ios")]
+                        if self.captured
+                            && self.screen == Screen::Playing
+                            && self.player.is_some()
+                        {
+                            self.mouse.on_move(
+                                position.x,
+                                position.y,
+                                f64::from(self.cursor.0 - previous.0) * f64::from(b.scale),
+                                f64::from(self.cursor.1 - previous.1) * f64::from(b.scale),
+                                self.focused,
+                                true,
+                            );
+                        }
                         if self.screen_mouse_dragged(previous) {
                             return Ok(());
                         }
