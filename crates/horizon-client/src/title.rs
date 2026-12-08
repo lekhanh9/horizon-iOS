@@ -4108,19 +4108,20 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             return (Action::None, false);
         }
-        // iOS: a successful Direct Connect / Add Server / Join Friend from the
-        // Enter key dismisses the on-screen keyboard. Computed first so the
-        // immutable borrow of `self.mode` (for `screen.confirm()`) ends before
-        // `self.mode` is borrowed mutably (for `unfocus_text`).
-        let outcome = match &self.mode {
-            Mode::Multiplayer(screen) => Some(screen.confirm()),
-            _ => None,
-        };
-        if let Some(crate::multiplayer::Outcome::Connect { address, lan }) = outcome {
-            if let Mode::Multiplayer(screen) = &mut self.mode {
+        // Multiplayer interactions (Direct Connect / Add Server / Join Friend).
+        // The iOS on-screen keyboard sends Enter/Return, so unfocus the text
+        // field here (successful Connect or not) to dismiss the keyboard and
+        // reveal the Join/Done/Cancel buttons.
+        if let Mode::Multiplayer(screen) = &mut self.mode {
+            let outcome = screen.confirm();
+            if let crate::multiplayer::Outcome::Connect { address, lan } = outcome {
+                screen.unfocus_text();
+                return (Action::Connect { address, lan }, true);
+            }
+            if matches!(screen, crate::multiplayer::Screen::Direct { .. }) {
                 screen.unfocus_text();
             }
-            return (Action::Connect { address, lan }, true);
+            return (Action::None, false);
         }
         match &self.mode {
             Mode::Create { .. } => {
@@ -4128,7 +4129,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 let sound = matches!(action, Action::Create { .. });
                 (action, sound)
             }
-            Mode::Multiplayer(_) => (Action::None, false),
             _ => (Action::None, false),
         }
     }
