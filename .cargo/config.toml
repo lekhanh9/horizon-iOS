@@ -1,0 +1,3 @@
+# horizon/.cargo/config.toml
+[target.aarch64-apple-ios]
+rustflags = ["-Ctarget-cpu=apple-a11"]
