@@ -555,8 +555,9 @@ fn download_from_source(
         let body: serde_json::Value = req
             .call()
             .map_err(|e| format!("GitHub API error: {e}"))?
-            .into_json()
-            .map_err(|e| format!("Invalid GitHub JSON: {e}"))?;
+            .body_mut()
+            .read_json()
+            .map_err(|e| format!("GitHub JSON parse error: {e}"))?
         let releases = body.as_array().ok_or("No releases found in repository")?;
         let asset = releases
             .iter()
