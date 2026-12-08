@@ -4,6 +4,12 @@
 //! with pages up to `LARGE_PAGE_BYTES`, and their sorted indices too
 //! (`Arena::translucent_indices`): their back-to-front list then stays in one
 //! page of each and draws in a few multi-draws.
+//!
+//! iOS patch (A11): pages halve their caps to halve peak memory while a page
+//! grows (two buffers live at once), compaction fires earlier so fragmentation
+//! cannot outrun a 3 GB device, and released pages wait two frames instead of
+//! four before being freed (halves the graveyard's peak). None of these change
+//! the number of draw calls a frame records.
 use std::collections::{BTreeMap, VecDeque};
 
 /// Ranges are rounded up to this many vertices to limit fragmentation, and
@@ -12,7 +18,7 @@ pub const GRAIN: u64 = 256;
 /// The largest page of the section arena, and of arenas shaders bind whole
 /// as storage, in bytes.
 pub const PAGE_BYTES: u64 = if cfg!(target_os = "ios") {
-    64 << 20
+    32 << 20
 } else {
     256 << 20
 };
@@ -20,7 +26,7 @@ pub const PAGE_BYTES: u64 = if cfg!(target_os = "ios") {
 /// DirectX 12 and OpenGL cap buffers (`i32::MAX`), with room for the bytes
 /// wgpu-core adds to vertex buffers; the device's own limit still applies.
 pub const LARGE_PAGE_BYTES: u64 = if cfg!(target_os = "ios") {
-    128 << 20
+    64 << 20
 } else {
     (1 << 31) - (1 << 20)
 };
@@ -108,7 +114,7 @@ impl Page {
 /// An arena with this many bytes in free ranges, at least half of its pages,
 /// has a page worth emptying (`Arena::sparsest`).
 const COMPACT_MIN_FREE: u64 = if cfg!(target_os = "ios") {
-    32 << 20
+    16 << 20
 } else {
     128 << 20
 };
@@ -598,7 +604,12 @@ impl Arena {
 /// Frames a released page waits before it is freed: by then the GPU is done with the frames that
 /// used it, and the bind groups naming it (flat draws' page tables) are gone, so the freeing
 /// thread holds its last reference.
-const GRAVE_FRAMES: usize = 4;
+///
+/// iOS patch (A11): two frames instead of four. Metal retires a command buffer within one to
+/// two frames at 60 Hz, so two is enough; the four used by the desktop path would keep up to
+/// 4 x `LARGE_PAGE_BYTES` (256 MB here, 512 MB on desktop) pending at once, which a 3 GB
+/// iPhone cannot spare.
+const GRAVE_FRAMES: usize = if cfg!(target_os = "ios") { 2 } else { 4 };
 
 /// Buffers of released pages, freed [`GRAVE_FRAMES`] frames later on a thread of their own
 /// ([`free_later`]): giving a page of up to 256 MB back to the driver on the render thread took
