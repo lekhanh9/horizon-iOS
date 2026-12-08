@@ -3486,6 +3486,18 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             // A press on a text field takes the focus from the button.
             self.focused_button = None;
         }
+        // Direct Connect: a tap on its address box re-focuses the field, so
+        // the on-screen keyboard comes back after Done dismissed it.
+        if hit.is_none() {
+            let rect = self.focused_rect((w, h));
+            if let Mode::Multiplayer(crate::multiplayer::Screen::Direct { focus, .. }) =
+                &mut self.mode
+                && let Some([fx, fy, fw, fh]) = rect
+                && crate::ui::hovered((x, y), fx, fy, fw, fh)
+            {
+                *focus = true;
+            }
+        }
         if matches!(self.mode, Mode::CreateBuffet { .. }) {
             self.buffet_click(x, y, (w, h), hit);
             self.drop_button_focus_for_field(hit);

@@ -843,7 +843,7 @@ impl Screen {
                     ),
                 ]
             }
-            Self::Direct { address, .. } => vec![
+            Self::Direct { address, focus } => vec![
                 b(
                     half(w) - 100.0,
                     quarter(h) + 96.0 + 12.0,
@@ -855,6 +855,14 @@ impl Screen {
                 b(
                     half(w) - 100.0,
                     quarter(h) + 120.0 + 12.0,
+                    200.0,
+                    &crate::lang::get_or("gui.done", "Done"),
+                    *focus,
+                    58,
+                ),
+                b(
+                    half(w) - 100.0,
+                    quarter(h) + 144.0 + 12.0,
                     200.0,
                     &crate::lang::get_or("gui.cancel", "Cancel"),
                     true,
@@ -1719,6 +1727,12 @@ impl Screen {
                 | Self::Disconnected { .. },
                 Some(51 | 53 | 54 | 57),
             ) => *self = Self::list(saves),
+            (Self::Direct { focus, .. }, Some(58)) => {
+                // iOS: dismiss the on-screen keyboard without leaving the
+                // screen; a tap on the address box re-focuses it.
+                *focus = false;
+                return Outcome::None;
+            }
             (Self::Disconnected { retry, .. }, Some(55)) => *retry = None,
             (Self::Direct { address, .. }, Some(52)) => {
                 return Outcome::Connect {
