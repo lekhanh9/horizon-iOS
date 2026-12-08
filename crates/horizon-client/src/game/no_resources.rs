@@ -557,7 +557,7 @@ fn download_from_source(
             .map_err(|e| format!("GitHub API error: {e}"))?
             .body_mut()
             .read_json()
-            .map_err(|e| format!("GitHub JSON parse error: {e}"))?
+            .map_err(|e| format!("GitHub JSON parse error: {e}"))?;
         let releases = body.as_array().ok_or("No releases found in repository")?;
         let asset = releases
             .iter()
