@@ -104,20 +104,12 @@ impl Game<'_> {
         preedit::set_preedit(None);
 
         // iOS: the on-screen keyboard sends "return" as IME Commit("\n").
-        // Intercept it to trigger the screen's Enter/Confirm action, which
-        // dismisses the keyboard (e.g., via unfocus_text on Direct Connect).
+        // Unfocus the text field so `sync_ime` dismisses the keyboard.
         if text.contains('\n') || text.contains('\r') {
-            if self.title.is_some() {
-                let size = self.size();
-                // confirm_key_size handles the confirm action and unfocus.
-                // We route the action through the same path as the keyboard.
-                if let Some(mut title) = self.title.take() {
-                    let (action, _) = title.confirm_key_size((size[0] as f32, size[1] as f32));
-                    self.title = Some(title);
-                    self.menu_action(crate::app::Action::None, action); 
-                }
+            if let Some(title) = &mut self.title {
+                title.ime_return();
             }
-            return; // Don't type the newline character into the box
+            return;
         }
 
         let text: String = text.chars().filter(|c| !c.is_control()).collect();

@@ -4080,6 +4080,14 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// `WorldListEntry.keyPressed` on Enter (Space too on the list): Create New
     /// World creates, a rename saves, Direct Connection joins, the selected
     /// world joins.
+    /// iOS: the on-screen keyboard's "return" arrives as an IME commit,
+    /// not as a key event. Unfocus the text field so `sync_ime` turns
+    /// the keyboard off and the buttons below it become visible.
+    pub fn ime_return(&mut self) {
+        if let Mode::Multiplayer(screen) = &mut self.mode {
+            screen.unfocus_text();
+        }
+    }
     pub fn confirm_key(&mut self) -> Action {
         self.confirm_key_size((854.0, 480.0)).0
     }
