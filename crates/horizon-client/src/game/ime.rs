@@ -108,6 +108,11 @@ impl Game<'_> {
         if text.contains('\n') || text.contains('\r') {
             if let Some(title) = &mut self.title {
                 title.ime_return();
+                // A server address (or another multiplayer text field) can
+                // receive Return as an IME commit without a matching key-up.
+                // Apply the focus change now so iOS dismisses its keyboard
+                // before the next redraw.
+                self.sync_ime();
             }
             return;
         }
