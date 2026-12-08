@@ -102,6 +102,24 @@ impl Game<'_> {
     /// Text the input method committed (`WindowEvent::Ime(Commit)`).
     pub(super) fn ime_commit(&mut self, text: &str) {
         preedit::set_preedit(None);
+
+        // iOS: the on-screen keyboard sends "return" as IME Commit("\n").
+        // Intercept it to trigger the screen's Enter/Confirm action, which
+        // dismisses the keyboard (e.g., via unfocus_text on Direct Connect).
+        if text.contains('\n') || text.contains('\r') {
+            if self.title.is_some() {
+                let size = self.size();
+                // confirm_key_size handles the confirm action and unfocus.
+                // We route the action through the same path as the keyboard.
+                if let Some(mut title) = self.title.take() {
+                    let (action, _) = title.confirm_key_size((size[0] as f32, size[1] as f32));
+                    self.title = Some(title);
+                    self.menu_action(crate::app::Action::None, action); 
+                }
+            }
+            return; // Don't type the newline character into the box
+        }
+
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         // ScreenEvent.CharacterTyped.Pre: the input method's committed text
         // reaches a text box by characters, as a key's own text does, so the
