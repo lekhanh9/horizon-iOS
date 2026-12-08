@@ -8752,6 +8752,8 @@ impl Game<'_> {
         self.draw_pad_cursor(&mut batch);
         self.draw_touch_controls(&mut batch);
         self.draw_touch_close(&mut batch);
+        self.draw_touch_mode_buttons(&mut batch);
+        self.draw_virtual_mouse_cursor(&mut batch);
         self.draw_mods(&mut batch);
         batch
     }

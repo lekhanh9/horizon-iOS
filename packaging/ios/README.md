@@ -10,6 +10,10 @@ In a world, the Esc button (top left) is the keyboard's Escape: playing, it open
 (Save and Quit leaves the world); over an inventory, a crafting table or chat, it closes it. The F3
 button shows the debug screen. A tap away from the on-screen keyboard puts it away.
 
+The mouse button beside Esc toggles virtual mouse mode. Touches outside the stick, hotbar and action
+buttons move the pointer; dragging holds the left mouse button, so you can use menus and aim in-game.
+The keyboard button opens chat and the iOS keyboard; tap it again to close both.
+
 A connected mouse or trackpad moves the pointer through menus and settings. In a world, moving it
 turns the view; its buttons use the usual mouse actions.
 

@@ -2,9 +2,10 @@
 //! first finger is the mouse; while playing, the on-screen controls
 //! (`horizon_client_input::touch`) act as a virtual controller: its buttons
 //! are the ones bound in the controller settings, its stick the left stick.
-//! Dragging the view turns it like the mouse does. The Edit button opens the
-//! layout editor; its layout is kept in `touch-controls.txt` beside
-//! `options.txt`.
+//! Dragging the view turns it like the mouse does. A fixed mouse toggle
+//! routes unoccupied touches as mouse input, and a fixed keyboard toggle
+//! opens or closes chat and its iOS keyboard. The Edit button opens the layout
+//! editor; its layout is kept in `touch-controls.txt` beside `options.txt`.
 use super::*;
 use horizon_client::gamepad::{Button, PadState};
 use horizon_client_input::touch::{
@@ -95,15 +96,20 @@ impl Game<'_> {
     /// it closes it or goes back. Not while the layout editor or the mods
     /// screen is open (their Done and Close close them).
     fn touch_close_button(&self, batch: &HudBatch) -> Option<Area> {
+        self.touch_fixed_button(batch, 0)
+    }
+
+    fn touch_fixed_button(&self, batch: &HudBatch, index: usize) -> Option<Area> {
         if !TOUCH_CONTROLS
             || self.pad.mod_browser.is_some()
             || (self.pad.touch.editing() && !self.pad_in_menu())
+            || (index == 2 && self.player.is_none())
         {
             return None;
         }
         let safe = self.touch_safe(batch.width, batch.height, batch.scale);
         Some(Area {
-            x: safe.x + 4.0,
+            x: safe.x + 4.0 + index as f32 * 32.0,
             y: safe.y + 4.0,
             w: 28.0,
             h: 20.0,
@@ -128,6 +134,48 @@ impl Game<'_> {
                 true,
             );
         }
+    }
+
+    /// Fixed virtual mouse and keyboard toggles beside Escape.
+    pub(super) fn draw_touch_mode_buttons(&self, batch: &mut HudBatch) {
+        let atlas = &self.gui.atlas;
+        if let Some(area) = self.touch_fixed_button(batch, 1) {
+            let face = if self.pad.touch.virtual_mouse {
+                0xc040_8050
+            } else {
+                0xc020_2020
+            };
+            batch.fill(atlas, area.x, area.y, area.w, area.h, face);
+            outline(batch, atlas, area, EDGE);
+            draw_icon(batch, atlas, &icons::MOUSE, area, INK);
+        }
+        if let Some(area) = self.touch_fixed_button(batch, 2) {
+            let face = if self.screen == Screen::Chat {
+                0xc040_8050
+            } else {
+                0xc020_2020
+            };
+            batch.fill(atlas, area.x, area.y, area.w, area.h, face);
+            outline(batch, atlas, area, EDGE);
+            draw_icon(batch, atlas, &icons::KEYBOARD, area, INK);
+        }
+    }
+
+    /// The virtual cursor follows the touch pointer in mouse mode.
+    pub(super) fn draw_virtual_mouse_cursor(&self, batch: &mut HudBatch) {
+        if !self.pad.touch.virtual_mouse || !TOUCH_CONTROLS || self.player.is_none() {
+            return;
+        }
+        let (x, y) = horizon_client::pad_cursor::origin(self.cursor);
+        batch.sprite_scaled(
+            &self.gui.atlas,
+            horizon_client::pad_cursor::SPRITE,
+            x,
+            y,
+            horizon_client::pad_cursor::DRAWN,
+            horizon_client::pad_cursor::DRAWN,
+            u32::MAX,
+        );
     }
 
     /// The world is being played, with no screen over it: the controls are up.
@@ -160,6 +208,40 @@ impl Game<'_> {
             }
             return Vec::new();
         }
+        if !mouse
+            && touch.phase == TouchPhase::Started
+            && let Some(batch) = self.gui_scale()
+            && self
+                .touch_fixed_button(&batch, 1)
+                .is_some_and(|area| area.contains((
+                    touch.location.x as f32 / batch.scale,
+                    touch.location.y as f32 / batch.scale,
+                )))
+        {
+            self.pad.touch.virtual_mouse = !self.pad.touch.virtual_mouse;
+            self.cursor = (batch.width / 2.0, batch.height / 2.0);
+            self.last_input = Instant::now();
+            return Vec::new();
+        }
+        if !mouse
+            && touch.phase == TouchPhase::Started
+            && let Some(batch) = self.gui_scale()
+            && self
+                .touch_fixed_button(&batch, 2)
+                .is_some_and(|area| area.contains((
+                    touch.location.x as f32 / batch.scale,
+                    touch.location.y as f32 / batch.scale,
+                )))
+        {
+            if self.screen == Screen::Chat {
+                self.close_chat(super::chat::ChatExit::Intentional);
+            } else if self.screen == Screen::Playing {
+                self.open_chat_method("");
+            }
+            self.sync_ime();
+            self.last_input = Instant::now();
+            return Vec::new();
+        }
         // The on-screen keyboard takes every finger while it is open.
         if !mouse && self.pad.menu.osk.is_some() {
             if touch.phase == TouchPhase::Ended
@@ -181,6 +263,13 @@ impl Game<'_> {
                 touch.location.x as f32 / scale,
                 touch.location.y as f32 / scale,
             );
+            let on_touch_control = layout.button_at(at).is_some()
+                || layout.slot_at(at).is_some()
+                || (!layout.item(Control::Stick).hidden
+                    && layout.item(Control::Stick).area.contains(at));
+            if self.pad.touch.virtual_mouse && !on_touch_control {
+                return self.pad.touch_mouse.translate(WindowEvent::Touch(touch));
+            }
             if touch.phase == TouchPhase::Started
                 && !self.pad.touch.editing()
                 && let Some(button) = layout.button_at(at)

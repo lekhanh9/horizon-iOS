@@ -623,6 +623,9 @@ pub struct TouchFrame {
 pub struct TouchControls {
     /// The layout in use (loaded from the settings file).
     pub settings: TouchSettings,
+    /// The iOS screen is acting as a mouse: an unoccupied touch area moves
+    /// the pointer and holds the left button until the finger lifts.
+    pub virtual_mouse: bool,
     editor: Option<Editor>,
     /// A layout the editor finished, for the game to save.
     saved: Option<TouchSettings>,
