@@ -4438,7 +4438,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         }
     }
     pub(crate) fn remember_direct_address(&mut self) {
-        if let Mode::Multiplayer(crate::multiplayer::Screen::Direct { address }) = &self.mode {
+        if let Mode::Multiplayer(crate::multiplayer::Screen::Direct { address, .. }) = &self.mode {
             self.last_server.clone_from(address);
         }
     }
@@ -4454,7 +4454,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         };
         let outcome = screen.click(hit, x, y, size, &self.saves);
         if hit == Some(41)
-            && let crate::multiplayer::Screen::Direct { address } = screen
+            && let crate::multiplayer::Screen::Direct { address, .. } = screen
         {
             address.clone_from(&self.last_server);
         }
