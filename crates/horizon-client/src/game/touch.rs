@@ -272,9 +272,14 @@ impl Game<'_> {
         }
         self.pad.touch_state = state;
         if frame.look != (0.0, 0.0) {
+            // Sensitivity curve from vanilla: (sens * 0.6 + 0.2)^3, normalized
+            // so the default (0.5) keeps LOOK_SPEED=2.0 (divided by
+            // (0.5 * 0.6 + 0.2)^3 = 0.125).
+            let sens = f64::from(self.settings.sensitivity);
+            let scale = ((sens * 0.6 + 0.2).powi(3)) / 0.125;
             self.look_turn(
-                f64::from(frame.look.0) * LOOK_SPEED,
-                f64::from(frame.look.1) * LOOK_SPEED,
+                f64::from(frame.look.0) * LOOK_SPEED * scale,
+                f64::from(frame.look.1) * LOOK_SPEED * scale,
             );
         }
         if let Some(slot) = frame.slot

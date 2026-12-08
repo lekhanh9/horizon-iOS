@@ -110,6 +110,7 @@ pub enum Screen {
     },
     Direct {
         address: String,
+        focus: bool,
     },
     /// ConfirmScreen for Delete: the list it returns to, the server's name
     /// and how many lines the warning took when last drawn.
@@ -842,7 +843,7 @@ impl Screen {
                     ),
                 ]
             }
-            Self::Direct { address } => vec![
+            Self::Direct { address, .. } => vec![
                 b(
                     half(w) - 100.0,
                     quarter(h) + 96.0 + 12.0,
@@ -1377,7 +1378,7 @@ impl Screen {
                     *focus == 1,
                 );
             }
-            Self::Direct { address } => {
+            Self::Direct { address, .. } => {
                 // DirectJoinServerScreen: the title at 20, the label at 100
                 // and the box at 116.
                 centered(
@@ -1488,7 +1489,7 @@ impl Screen {
     /// selected server or LAN game, as a click on it does.
     pub fn confirm(&self) -> Outcome {
         match self {
-            Self::Direct { address } if servers::parse_address(address).is_some() => {
+            Self::Direct { address, .. } if servers::parse_address(address).is_some() => {
                 Outcome::Connect {
                     address: direct_address(address),
                     lan: false,
@@ -1533,6 +1534,7 @@ impl Screen {
             (Self::List { .. }, Some(41)) => {
                 *self = Self::Direct {
                     address: String::new(),
+                    focus: true,
                 }
             }
             (Self::List { .. }, Some(47)) => *self = Self::friend(),
@@ -1577,6 +1579,7 @@ impl Screen {
                         self,
                         Self::Direct {
                             address: String::new(),
+                            focus: true,
                         },
                     );
                     *self = Self::ConfirmDelete {
@@ -1593,6 +1596,7 @@ impl Screen {
                     self,
                     Self::Direct {
                         address: String::new(),
+                        focus: true,
                     },
                 ) else {
                     unreachable!()
@@ -1716,7 +1720,7 @@ impl Screen {
                 Some(51 | 53 | 54 | 57),
             ) => *self = Self::list(saves),
             (Self::Disconnected { retry, .. }, Some(55)) => *retry = None,
-            (Self::Direct { address }, Some(52)) => {
+            (Self::Direct { address, .. }, Some(52)) => {
                 return Outcome::Connect {
                     address: direct_address(address),
                     lan: false,
@@ -1872,7 +1876,7 @@ impl Screen {
                 // A button has the focus.
                 _ => None,
             },
-            Self::Direct { address } => Some(address),
+            Self::Direct { address, .. } => Some(address),
             Self::Friend {
                 code, relay, focus, ..
             } => match *focus {
@@ -1944,13 +1948,25 @@ impl Screen {
         let id = match self {
             Self::Edit { focus: 0, .. } => SERVER_NAME,
             Self::Edit { .. } => SERVER_ADDRESS,
-            Self::Direct { .. } => SERVER_DIRECT,
+            Self::Direct { focus: true, .. } => SERVER_DIRECT,
+            Self::Direct { .. } => return None,
             Self::Friend { focus: 0, .. } => FRIEND_CODE,
             Self::Friend { .. } => FRIEND_RELAY,
             _ => return None,
         };
         let max = self.max_length();
         self.focused_field().map(|f| (id, f, max))
+    }
+
+    /// Dismiss the keyboard: no text field has the focus any more, so
+    /// `Title::text_field_focused` stops returning true and `sync_ime`
+    /// turns the IME off (iOS: the keyboard goes away).
+    pub fn unfocus_text(&mut self) {
+        match self {
+            Self::Direct { focus, .. } => *focus = false,
+            Self::Edit { focus, .. } | Self::Friend { focus, .. } => *focus = 2,
+            _ => {}
+        }
     }
     /// Invite codes with IPv6 and a relay run past a server address's 128.
     fn max_length(&self) -> usize {
@@ -1997,6 +2013,7 @@ impl Screen {
                     &mut **list,
                     Self::Direct {
                         address: String::new(),
+                        focus: true,
                     },
                 );
                 *self = list;
