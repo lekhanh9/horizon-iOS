@@ -1074,7 +1074,7 @@ fn wetness(wetness: f32, rain: f32, dt: f32) -> f32 {
     rain + (wetness - rain) * 0.5f32.powf(dt / half_life)
 }
 
-/// The frame as packs read it (docs/api/shaders-reference.md), from the renderer's `Frame`.
+/// The frame as packs read it (docs/api/shaders-reference-0.2.md), from the renderer's `Frame`.
 pub fn frame_inputs(
     frame: &Frame,
     size: [u32; 2],
@@ -1093,13 +1093,17 @@ pub fn frame_inputs(
         let a = angle.to_radians();
         Vec3::new(-a.sin(), a.cos(), 0.0)
     };
-    let (fog_color, fog_start, fog_end) = match &frame.fog {
+    let (fog_color, fog_environment, fog_render) = match &frame.fog {
         Some(f) => (
             [f.color[0], f.color[1], f.color[2]],
-            f.environmental_start.min(f.render_distance_start),
-            f.environmental_end.min(f.render_distance_end),
+            [f.environmental_start, f.environmental_end],
+            [f.render_distance_start, f.render_distance_end],
         ),
-        None => (frame.sky.fog_color, frame.distance * 0.9, frame.distance),
+        None => (
+            frame.sky.fog_color,
+            [frame.distance * 0.9, frame.distance],
+            [frame.distance * 0.9, frame.distance],
+        ),
     };
     let pack = &frame.pack;
     let level = |l: i32| l as f32 / 15.0;
@@ -1121,8 +1125,7 @@ pub fn frame_inputs(
         thunder: pack.thunder,
         resolution: [size[0] as f32, size[1] as f32],
         eye_light: [level(pack.eye_light[0]), level(pack.eye_light[1])],
-        fog_start,
-        fog_end,
+        fog_gap: [0.0; 2],
         render_distance: frame.distance,
         far: frame.depth_far,
         night_vision: frame.night_vision,
@@ -1172,6 +1175,26 @@ pub fn frame_inputs(
             let k = super::native_shadow::distortion(s.distance, s.resolution);
             2.0 * s.distance / s.resolution.max(1) as f32 * (1.0 - k)
         }),
+        hdr: 0,
+        headroom: 1.0,
+        paper_white: 80.0,
+        peak: 80.0,
+        black_level: 0.0,
+        primaries: 0,
+        has_ray_tracing: 0,
+        ray_distance: 0.0,
+        luminance: [0.2126, 0.7152, 0.0722],
+        view_epoch: 0,
+        world_epoch: 0,
+        reset_reasons: 0,
+        fog_environment,
+        fog_render,
+        moon_phase: 0,
+        padding: [0; 1],
+        full_lightmap: [0.0; 3],
+        full_lightmap_padding: [0; 1],
+        jitter: [0.0; 2],
+        previous_jitter: [0.0; 2],
     }
 }
 

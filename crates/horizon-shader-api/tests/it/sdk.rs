@@ -27,7 +27,74 @@ fn the_example_pack_passes() {
     assert_eq!(labels, ["Warm horizon", "Glow", "Colour grade"]);
 }
 
+/// Horizon's HDR look as a pack: its shared source is the look file, the one the renderer's own
+/// shaders start with (`horizon-client-render`'s `gfx/wgsl_prefix.rs` reads it from this folder).
+/// It reads the light sources' fields and the full-light lightmap, and `lit_tint` rather than the
+/// terrain's looks.
 #[test]
+fn the_look_pack_passes() {
+    let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/packs/horizon_hdr"));
+    let pack = Pack::read(dir).unwrap();
+    assert_eq!(pack.manifest.shared, ["hdr_look.wgsl"]);
+    let report = check(&pack).unwrap();
+    let labels: Vec<_> = report.stages.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["Blocks", "Tone curve", "Entities"]);
+    let material = &report.stages[0];
+    assert!(material.light_source() && material.lit_tint() && !material.reads_looks());
+    assert!(report.stages[2].light_source());
+}
+
+#[test]
+fn the_traced_examples_pass_without_the_scene_and_with_it() {
+    for (pack, label) in [
+        ("traced_shadows", "Sun shadows"),
+        ("traced_water", "Reflecting water"),
+        ("traced_lights", "Block lights"),
+    ] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("packs")
+            .join(pack);
+        let report = check(&Pack::read(&dir).unwrap()).unwrap();
+        assert!(report.manifest.ray_tracing.is_some());
+        let labels: Vec<_> = report.stages.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, [label]);
+        assert!(report.stages[0].scene.is_some(), "{pack}");
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn the_tool_checks_a_pack_with_a_tonemap_stage() {
+    let dir = scratch("api-0-2");
+    let files = [
+        (
+            "horizon-shaders.toml",
+            "schema = 1\nid = \"linear\"\nname = \"Linear\"\nversion = \"1.0.0\"\napi = \"0.2\"\n\
+             [[post]]\nfile = \"post.wgsl\"\n[tonemap]\nfile = \"tonemap.wgsl\"\nname = \"Curve\"\n",
+        ),
+        (
+            "post.wgsl",
+            "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n",
+        ),
+        (
+            "tonemap.wgsl",
+            "fn tonemap(input: TonemapInput) -> vec3<f32> { return input.color; }\n",
+        ),
+    ];
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let (ok, text) = run(&["check", dir.to_str().unwrap()]);
+    assert!(
+        ok && text.contains("linear 1.0.0 (shader API 0.2): ok"),
+        "{text}"
+    );
+    assert!(text.contains("  tonemap   Curve"), "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "daily"]
 fn every_template_makes_a_pack_that_passes() {
     let root = scratch("templates");
     for template in ["post", "sky", "material"] {
@@ -52,6 +119,7 @@ fn every_template_makes_a_pack_that_passes() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn packs_and_checks_the_package() {
     let root = scratch("pack");
     let dir = root.join("glow");

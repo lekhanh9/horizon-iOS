@@ -15,6 +15,7 @@
 <p align="center">
   <a href="https://playhorizon.dev"><b>Website</b></a> ·
   <a href="#download"><b>Download</b></a> ·
+  <a href="#ios"><b>iOS</b></a> ·
   <a href="https://playhorizon.dev/docs/"><b>Documentation</b></a> ·
   <a href="https://github.com/horizon-rust/horizon/releases"><b>Release notes</b></a> ·
   <a href="ROADMAP.md"><b>Roadmap</b></a> ·
@@ -27,6 +28,13 @@
 Minecraft: Java Edition 26.3, rewritten in Rust. Same worlds, same rules, same terrain, checked against the Java game by more than 300 differential harnesses. Free, open source and unofficial.
 
 > Not an official Minecraft product, nor approved by or associated with Mojang or Microsoft. Horizon contains no Minecraft code, assets or data: you need your own copy of Java Edition 26.3.
+
+## iOS
+
+This repository also provides an independent, experimental iOS build of Horizon. The game and client are based on the [Horizon project](https://gitlab.com/horizon-rust/horizon); this repository carries the iOS-specific input, packaging and build workflow. It is maintained separately from Horizon's main project.
+
+- Setup, controls and installing the iOS build: [iOS guide](packaging/ios/README.md).
+- Build status and the latest `.ipa` artifact: [iOS build workflow](https://github.com/lekhanh9/horizon-iOS/actions/workflows/ios-build.yml).
 
 ## Download
 

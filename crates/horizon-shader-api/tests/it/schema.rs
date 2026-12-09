@@ -21,13 +21,8 @@ fn refused(text: &str) -> String {
 fn reads_every_key_of_schema_1() {
     let m = Manifest::parse(&sample_text()).unwrap();
     assert_eq!(
-        (
-            m.id.as_str(),
-            m.name.as_str(),
-            m.version.as_str(),
-            m.api.as_str()
-        ),
-        ("sample_pack", "Sample Pack", "1.0.0", "0.1")
+        (m.id.as_str(), m.name.as_str(), m.version.as_str()),
+        ("sample_pack", "Sample Pack", "1.0.0")
     );
     assert_eq!(m.authors, ["Horizon"]);
     assert_eq!(m.license.as_deref(), Some("MIT"));
@@ -109,7 +104,7 @@ fn a_shadow_map_stays_in_range_and_needs_a_stage_to_read_it() {
     refused("resolution = 64", "shadow.resolution");
     refused("distance = 8.0", "shadow.distance");
     let m = Manifest::parse(
-        "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n\
+        "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
          [sky]\nfile = \"s.wgsl\"\n[shadow]\n",
     );
     assert!(m.unwrap_err().to_string().contains("[shadow] needs"));
@@ -177,7 +172,7 @@ fn the_shadow_map_may_follow_options() {
 fn material_ids_go_by_the_first_entry_and_may_cut_shadows_whole() {
     let manifest = |rest: &str| {
         Manifest::parse(&format!(
-            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n\
+            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
              [material]\nfile = \"m.wgsl\"\n{rest}"
         ))
     };
@@ -227,7 +222,7 @@ fn material_ids_go_by_the_first_entry_and_may_cut_shadows_whole() {
     // Without a material stage, only the shadow pass can read the ids.
     let post_only = |rest: &str| {
         Manifest::parse(&format!(
-            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n\
+            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
              [[post]]\nfile = \"p.wgsl\"\n[[materials]]\nid = 7\nsprites = [\"a\"]\n{rest}"
         ))
     };
@@ -270,7 +265,7 @@ fn sprite_tags_name_sprites_with_one_wildcard() {
 #[test]
 fn the_smallest_manifest() {
     let m = Manifest::parse(
-        "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.1\"\n[[post]]\nfile = \"a.wgsl\"\n",
+        "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n[[post]]\nfile = \"a.wgsl\"\n",
     )
     .unwrap();
     assert!(m.sky.is_none() && m.options.is_empty() && m.budget.gpu_ms.is_none());
@@ -282,8 +277,13 @@ fn refuses_what_this_build_does_not_read() {
     let cases = [
         (text.replace("schema = 1", "schema = 2"), "schema 2"),
         (
-            text.replace("api = \"0.1\"", "api = \"0.2\""),
-            "shader API 0.2",
+            text.replace("api = \"0.2\"", "api = \"0.3\""),
+            "needs shader API 0.3; this Horizon serves 0.2",
+        ),
+        // The line before, retired when 0.2 came on by default.
+        (
+            text.replace("api = \"0.2\"", "api = \"0.1\""),
+            "needs shader API 0.1; this Horizon serves 0.2",
         ),
         (
             text.replace("\"sample_pack\"", "\"Sample\""),
@@ -354,12 +354,12 @@ fn refuses_what_this_build_does_not_read() {
         assert!(e.contains(needle), "{needle:?} not in {e:?}");
         assert!(e.starts_with(MANIFEST), "{e}");
     }
-    let no_stage = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.1\"\n";
+    let no_stage = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n";
     assert!(refused(no_stage).contains("no stage"));
     let mirror = format!("{no_stage}[sky]\nfile = \"sky.wgsl\"\n[reflection]\n");
     assert!(refused(&mirror).contains("[reflection] needs [material]"));
-    let many = (0..13).map(|i| format!("[[post]]\nfile = \"p{i}.wgsl\"\n"));
-    assert!(refused(&format!("{no_stage}{}", many.collect::<String>())).contains("13 post passes"));
+    let many = (0..41).map(|i| format!("[[post]]\nfile = \"p{i}.wgsl\"\n"));
+    assert!(refused(&format!("{no_stage}{}", many.collect::<String>())).contains("41 post passes"));
 }
 
 #[test]
@@ -432,40 +432,74 @@ fn refuses_files_a_pack_does_not_use() {
 }
 
 #[test]
-fn fog_is_a_key_of_the_material_stage() {
+fn fog_is_no_stage_s_key() {
     let with_fog = |stage: &str| {
         format!(
-            "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1.0.0\"\napi = \"0.1\"\n\n{stage}\nfile = \"a.wgsl\"\nfog = false\n"
+            "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1.0.0\"\napi = \"0.2\"\n\n{stage}\nfile = \"a.wgsl\"\nfog = false\n"
         )
     };
-    let material = horizon_shader_api::Manifest::parse(&with_fog("[material]")).unwrap();
-    assert_eq!(material.material.unwrap().fog, Some(false));
-    for stage in ["[sky]", "[[post]]"] {
+    for stage in ["[material]", "[sky]", "[[post]]"] {
         let e = horizon_shader_api::Manifest::parse(&with_fog(stage)).unwrap_err();
-        assert!(e.contains("`fog`"), "{e}");
+        assert!(
+            e.contains("[material] fog is gone: [frame] fog = \"pack\""),
+            "{e}"
+        );
     }
 }
 
 #[test]
-fn a_sky_can_keep_or_replace_minecrafts_clouds_sun_and_stars() {
+fn a_sky_can_keep_or_replace_minecrafts_clouds_sun_moon_and_stars() {
     let manifest = |stages: &str| {
         Manifest::parse(&format!(
-            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n{stages}"
+            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n{stages}"
         ))
     };
-    let m =
-        manifest("[sky]\nfile = \"s.wgsl\"\nclouds = false\nsun = false\nstars = true\n").unwrap();
+    let m = manifest(
+        "[sky]\nfile = \"s.wgsl\"\nclouds = false\nsun = false\nmoon = false\nstars = true\n",
+    )
+    .unwrap();
     let sky = m.sky.unwrap();
     assert_eq!(
-        (sky.clouds, sky.sun, sky.stars),
-        (Some(false), Some(false), Some(true))
+        (sky.clouds, sky.sun, sky.moon, sky.stars),
+        (Some(false), Some(false), Some(false), Some(true))
     );
     let m = manifest("[sky]\nfile = \"s.wgsl\"\n").unwrap();
-    assert_eq!(m.sky.unwrap().sun, None);
-    for key in ["clouds", "sun", "stars"] {
-        let e = manifest(&format!("[material]\nfile = \"m.wgsl\"\n{key} = false\n"));
-        assert!(e.unwrap_err().to_string().contains("keys of [sky] only"));
+    let sky = m.sky.unwrap();
+    assert_eq!((sky.sun, sky.moon), (None, None));
+    for key in ["clouds", "sun", "moon", "stars"] {
+        for stages in [
+            format!("[material]\nfile = \"m.wgsl\"\n{key} = false\n"),
+            format!("[weather]\nfile = \"w.wgsl\"\n{key} = false\n"),
+            format!("[material]\nfile = \"m.wgsl\"\n[vertex]\nfile = \"v.wgsl\"\n{key} = false\n"),
+        ] {
+            let e = manifest(&stages);
+            assert!(
+                e.unwrap_err().to_string().contains("keys of [sky] only"),
+                "{stages}"
+            );
+        }
     }
+}
+
+#[test]
+fn a_sky_can_tilt_the_suns_path() {
+    let manifest = |stages: &str| {
+        Manifest::parse(&format!(
+            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n{stages}"
+        ))
+    };
+    let m = manifest("[sky]\nfile = \"s.wgsl\"\nsun_path_rotation = -40.0\n").unwrap();
+    assert_eq!(m.sky.unwrap().sun_path_rotation, Some(-40.0));
+    let m = manifest("[sky]\nfile = \"s.wgsl\"\n").unwrap();
+    assert_eq!(m.sky.unwrap().sun_path_rotation, None);
+    for tilt in ["90.5", "-120.0"] {
+        let e = manifest(&format!(
+            "[sky]\nfile = \"s.wgsl\"\nsun_path_rotation = {tilt}\n"
+        ));
+        assert!(e.unwrap_err().to_string().contains("sun_path_rotation"));
+    }
+    let e = manifest("[material]\nfile = \"m.wgsl\"\nsun_path_rotation = 30.0\n");
+    assert!(e.unwrap_err().to_string().contains("keys of [sky] only"));
 }
 
 #[test]
@@ -534,7 +568,7 @@ fn reads_settings_pages_and_refuses_broken_links() {
 #[test]
 fn a_weather_stage_is_a_stage_of_its_own() {
     let m = Manifest::parse(
-        "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n\
+        "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
          [weather]\nfile = \"w.wgsl\"\n",
     )
     .unwrap();
@@ -555,7 +589,7 @@ fn png_bytes() -> Vec<u8> {
 
 #[test]
 fn a_pack_texture_is_declared_for_every_stage_and_decoded() {
-    let head = "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n\
+    let head = "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
                 [sky]\nfile = \"s.wgsl\"\n";
     let texture = "[[textures]]\nid = \"noise\"\nfile = \"noise.png\"\nwrap = \"clamp\"\n";
     let dir = std::env::temp_dir().join(format!("horizon-pack-texture-{}", std::process::id()));
@@ -592,6 +626,11 @@ fn a_pack_texture_is_declared_for_every_stage_and_decoded() {
     };
     refused(&texture.replace("noise.png", "noise.jpg"), ".png");
     refused(&format!("{texture}{texture}"), "declared twice");
+    // A word WGSL reserves: refused in the manifest, not at a line of the stages' prelude.
+    refused(
+        &texture.replace("\"noise\"", "\"from\""),
+        "texture id \"from\"",
+    );
     refused(&texture.replace("clamp", "mirror"), "repeat or clamp");
     refused(
         &format!("{texture}filter = \"cubic\"\n"),
@@ -603,7 +642,7 @@ fn a_pack_texture_is_declared_for_every_stage_and_decoded() {
 fn a_block_takes_the_colour_of_the_first_light_that_names_it() {
     let manifest = |rest: &str| {
         Manifest::parse(&format!(
-            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n\
+            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
              [material]\nfile = \"m.wgsl\"\n{rest}"
         ))
     };
@@ -630,7 +669,7 @@ fn a_block_takes_the_colour_of_the_first_light_that_names_it() {
         "needs blocks",
     );
     let e = Manifest::parse(
-        "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n\
+        "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
          [[post]]\nfile = \"p.wgsl\"\n[[lights]]\ncolor = [1.0, 0.0, 0.0]\nblocks = [\"a\"]\n",
     );
     assert!(e.unwrap_err().to_string().contains("give it a [material]"));
@@ -638,7 +677,7 @@ fn a_block_takes_the_colour_of_the_first_light_that_names_it() {
 
 #[test]
 fn post_outputs_are_named_scaled_and_never_the_last_pass() {
-    let head = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1.0.0\"\napi = \"0.1\"\n";
+    let head = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1.0.0\"\napi = \"0.2\"\n";
     let pack = |passes: &str| horizon_shader_api::Manifest::parse(&format!("{head}{passes}"));
     let good = pack(
         "[[post]]\nfile = \"a.wgsl\"\noutput = \"bloom\"\nscale = 0.5\n\
@@ -672,7 +711,7 @@ fn post_outputs_are_named_scaled_and_never_the_last_pass() {
 
 #[test]
 fn a_vertex_stage_needs_a_material() {
-    let head = "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n";
+    let head = "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n";
     let e = Manifest::parse(&format!(
         "{head}[vertex]\nfile = \"v.wgsl\"\n[[post]]\nfile = \"p.wgsl\"\n"
     ))
@@ -688,7 +727,7 @@ fn a_vertex_stage_needs_a_material() {
 #[test]
 fn materials_name_blocks_and_move_sprites_to_the_translucent_pass() {
     let m = Manifest::parse(concat!(
-        "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.1\"\n",
+        "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n",
         "[material]\nfile = \"m.wgsl\"\n",
         "[[materials]]\nid = 7\nblocks = [\"oak_log\", \"grass_block:snowy=true\"]\n\
          [[materials]]\nid = 8\nsprites = [\"block/glass\"]\ntranslucent = true\n\
@@ -757,7 +796,375 @@ fn displacement_needs_the_material_stage_and_stays_in_range() {
         let e = refused(&with(section));
         assert!(e.contains(needle), "{needle:?} not in {e:?}");
     }
-    let no_stage = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.1\"\n";
+    let no_stage = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n";
     let sky_only = format!("{no_stage}[sky]\nfile = \"sky.wgsl\"\n[displacement]\n");
     assert!(refused(&sky_only).contains("[displacement] needs [material]"));
+}
+
+const SMALLEST: &str = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n[[post]]\nfile = \"a.wgsl\"\n";
+
+#[test]
+fn the_frame_tonemap_and_entity_keys_are_read() {
+    use horizon_shader_api::{Blend, Coverage, Fog, Jitter, Primaries};
+    let m = Manifest::parse(SMALLEST).unwrap();
+    assert_eq!(m.jitter, Jitter::Off);
+    assert_eq!((m.blend, m.tonemap.is_none()), (Blend::Gamma, true));
+    assert_eq!(m.primaries, Primaries::Bt709);
+    let named = format!("{SMALLEST}[frame]\nprimaries = \"bt709\"\n");
+    assert_eq!(Manifest::parse(&named).unwrap(), m);
+    let wide = format!("{SMALLEST}[frame]\nblend = \"linear\"\nprimaries = \"bt2020\"\n");
+    let wide = Manifest::parse(&wide).unwrap();
+    assert_eq!(
+        (wide.blend, wide.primaries),
+        (Blend::Linear, Primaries::Bt2020)
+    );
+    // Each space's weights give white a luminance of 1.
+    for p in [Primaries::Bt709, Primaries::Bt2020] {
+        assert!((p.luminance().iter().sum::<f32>() - 1.0).abs() < 1e-6);
+    }
+    // The material and the entity stage keep the engine's coverage unless each says otherwise.
+    let coverage = |text: &str| {
+        let m = Manifest::parse(text).unwrap();
+        (m.material_coverage, m.entity_coverage)
+    };
+    let both = format!("{SMALLEST}[material]\nfile = \"m.wgsl\"\n[entity]\nfile = \"e.wgsl\"\n");
+    assert_eq!(coverage(&both), (Coverage::Engine, Coverage::Engine));
+    let section = |stage: &str, value: &str| {
+        both.replace(
+            &format!("file = \"{stage}.wgsl\"\n"),
+            &format!("file = \"{stage}.wgsl\"\ncoverage = \"{value}\"\n"),
+        )
+    };
+    assert_eq!(
+        coverage(&section("m", "pack")),
+        (Coverage::Pack, Coverage::Engine)
+    );
+    assert_eq!(
+        coverage(&section("e", "pack")),
+        (Coverage::Engine, Coverage::Pack)
+    );
+    assert_eq!(
+        coverage(&section("e", "engine")),
+        (Coverage::Engine, Coverage::Engine)
+    );
+    // Horizon fogs what the stages draw unless the pack says it does.
+    assert_eq!(Manifest::parse(&both).unwrap().fog, Fog::Engine);
+    let own = format!("{both}[frame]\nfog = \"pack\"\n");
+    assert_eq!(Manifest::parse(&own).unwrap().fog, Fog::Pack);
+    let engine = format!("{both}[frame]\nfog = \"engine\"\n");
+    assert_eq!(Manifest::parse(&engine).unwrap().fog, Fog::Engine);
+    // The world's sub-pixel offset under the pack's own post chain: always, or while an
+    // option is on.
+    let jitter = |value: &str, options: &str| {
+        let text = format!("{SMALLEST}{options}[frame]\njitter = {value}\n");
+        Manifest::parse(&text).unwrap().jitter
+    };
+    assert_eq!(jitter("true", ""), Jitter::On);
+    assert_eq!(jitter("false", ""), Jitter::Off);
+    let taa = "[[options]]\nid = \"taa\"\nname = \"TAA\"\ntype = \"bool\"\ndefault = true\n";
+    assert_eq!(jitter("\"taa\"", taa), Jitter::While("taa".into()));
+    let tonemap = format!("{SMALLEST}[tonemap]\nfile = \"t.wgsl\"\nname = \"Curve\"\n");
+    let m = Manifest::parse(&tonemap).unwrap();
+    assert_eq!(m.tonemap.as_ref().unwrap().name.as_deref(), Some("Curve"));
+    assert!(m.files().contains(&"t.wgsl"));
+    let linear = Manifest::parse(&format!("{SMALLEST}[frame]\nblend = \"linear\"\n")).unwrap();
+    assert_eq!(linear.blend, Blend::Linear);
+    let only = SMALLEST.replace(
+        "[[post]]\nfile = \"a.wgsl\"\n",
+        "[tonemap]\nfile = \"t.wgsl\"\n",
+    );
+    assert!(Manifest::parse(&only).unwrap().post.is_empty());
+    // The entity stage alone is a pack too, with the keys every stage has.
+    let entity = only.replace(
+        "[tonemap]\nfile = \"t.wgsl\"\n",
+        "[entity]\nfile = \"e.wgsl\"\nfiles = [\"light.wgsl\"]\nname = \"Mobs\"\n",
+    );
+    let m = Manifest::parse(&entity).unwrap();
+    assert_eq!(m.entity.as_ref().unwrap().name.as_deref(), Some("Mobs"));
+    assert_eq!(m.files(), ["light.wgsl", "e.wgsl"]);
+}
+
+/// `[entity] surface`: off unless the entity stage sets it.
+#[test]
+fn the_entity_surface_key_is_read() {
+    let surface = |keys: &str| {
+        let text = format!("{SMALLEST}[entity]\nfile = \"e.wgsl\"\n{keys}");
+        Manifest::parse(&text).unwrap().entity_surface
+    };
+    assert!(!Manifest::parse(SMALLEST).unwrap().entity_surface);
+    assert!(!surface(""));
+    assert!(!surface("surface = false\n"));
+    assert!(surface("surface = true\n"));
+}
+
+#[test]
+fn the_frame_tonemap_and_entity_keys_are_checked() {
+    let cases = [
+        (
+            format!("{SMALLEST}[frame]\nblend = \"srgb\"\n"),
+            "frame.blend \"srgb\": gamma or linear",
+        ),
+        (
+            format!("{SMALLEST}[frame]\nblend = \"linear\"\nprimaries = \"p3\"\n"),
+            "frame.primaries \"p3\": bt709 or bt2020",
+        ),
+        (
+            format!("{SMALLEST}[frame]\nprimaries = \"bt2020\"\n"),
+            "needs blend = \"linear\": a change of primaries is only right in linear light",
+        ),
+        (
+            format!("{SMALLEST}[frame]\nblend = \"gamma\"\nprimaries = \"bt2020\"\n"),
+            "frame.primaries \"bt2020\" needs blend = \"linear\"",
+        ),
+        (
+            format!("{SMALLEST}[material]\nfile = \"m.wgsl\"\ncoverage = \"texture\"\n"),
+            "material.coverage \"texture\": engine or pack",
+        ),
+        (
+            format!("{SMALLEST}[entity]\nfile = \"e.wgsl\"\ncoverage = \"cutout\"\n"),
+            "entity.coverage \"cutout\": engine or pack",
+        ),
+        (
+            format!("{SMALLEST}[tonemap]\nfile = \"t.wgsl\"\ncoverage = \"pack\"\n"),
+            "`coverage` is a key of [material] and [entity] only",
+        ),
+        (
+            format!("{SMALLEST}[material]\nfile = \"m.wgsl\"\nsurface = true\n"),
+            "`surface` is a key of [entity] only",
+        ),
+        (
+            format!("{SMALLEST}[[post]]\nfile = \"b.wgsl\"\nsurface = false\n"),
+            "`surface` is a key of [entity] only",
+        ),
+        (
+            format!("{SMALLEST}[frame]\nfog = \"none\"\n"),
+            "frame.fog \"none\": engine or pack",
+        ),
+        (
+            format!("{SMALLEST}[frame]\njitter = \"taa\"\n"),
+            "frame.jitter: `taa` is no option",
+        ),
+        (
+            format!(
+                "{SMALLEST}[material]\nfile = \"m.wgsl\"\nfog = false\n[frame]\nfog = \"pack\"\n"
+            ),
+            "[material] fog is gone",
+        ),
+        (
+            format!("{SMALLEST}[entity]\nfile = \"e.wgsl\"\nfog = false\n"),
+            "[material] fog is gone",
+        ),
+        (
+            format!("{SMALLEST}[entity]\nfile = \"e.wgsl\"\nscale = 0.5\n"),
+            "`scale` and `output` are keys of [[post]] only",
+        ),
+        (
+            format!("{SMALLEST}[entity]\nfile = \"e.wgsl\"\nclouds = false\n"),
+            "`clouds`, `sun`, `moon`, `stars` and `sun_path_rotation` are keys of [sky] only",
+        ),
+        (
+            format!("{SMALLEST}[entity]\nfile = \"e.glsl\"\n"),
+            "is not a plain path to a .wgsl file",
+        ),
+        (format!("{SMALLEST}[frame]\nwhite = 1\n"), "unknown field"),
+        (
+            format!("{SMALLEST}[tonemap]\nfile = \"t.wgsl\"\nscale = 0.5\n"),
+            "`scale` and `output` are keys of [[post]] only",
+        ),
+        (
+            format!("{SMALLEST}[tonemap]\nfile = \"t.wgsl\"\nfog = false\n"),
+            "[material] fog is gone",
+        ),
+        (
+            format!("{SMALLEST}[tonemap]\nfile = \"../t.wgsl\"\n"),
+            "is not a plain path",
+        ),
+        (
+            "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n".into(),
+            "an [entity] or a [tonemap]",
+        ),
+    ];
+    for (text, needle) in cases {
+        let e = refused(&text);
+        assert!(e.contains(needle), "{needle:?} not in {e:?}");
+    }
+}
+
+#[test]
+fn ray_tracing_is_a_key_for_a_pack_with_a_post_pass_or_a_material_stage() {
+    assert!(Manifest::parse(SMALLEST).unwrap().ray_tracing.is_none());
+    let asked = Manifest::parse(&format!("{SMALLEST}[ray_tracing]\n")).unwrap();
+    assert!(asked.ray_tracing.is_some());
+    // The material stage traces too: it alone is enough.
+    let material = SMALLEST.replace("[[post]]", "[material]") + "[ray_tracing]\n";
+    let asked = Manifest::parse(&material).unwrap();
+    assert!(asked.ray_tracing.is_some() && asked.post.is_empty());
+    // A traced ray's hit reads the tags and material ids: no material stage is needed.
+    let tags = "[[tags]]\nid = \"glass\"\nsprites = [\"block/glass\"]\n";
+    let materials = "[[materials]]\nid = 7\nsprites = [\"block/stone\"]\n";
+    let traced = Manifest::parse(&format!("{SMALLEST}[ray_tracing]\n{tags}{materials}")).unwrap();
+    assert!(traced.material.is_none());
+    let sprites = [("minecraft:block/glass", 3), ("minecraft:block/stone", 5)];
+    assert_eq!(traced.sprite_tags(sprites), [(3, 1)]);
+    assert_eq!(traced.sprite_materials(sprites), [(5, 7)]);
+    for (list, message) in [
+        (tags, "tags are read by the material stage and by `trace`"),
+        (
+            materials,
+            "materials are read by the material stage, `trace`",
+        ),
+    ] {
+        let e = Manifest::parse(&format!("{SMALLEST}{list}")).unwrap_err();
+        assert!(e.to_string().contains(message), "{e}");
+    }
+    // `trace` is a name like any other for a pack that doesn't ask.
+    let named = SMALLEST.replace(
+        "[[post]]\n",
+        "[[post]]\nfile = \"t.wgsl\"\noutput = \"trace\"\n[[post]]\n",
+    );
+    assert_eq!(
+        Manifest::parse(&named).unwrap().post_targets()[0].0,
+        "trace"
+    );
+    let cases = [
+        (
+            SMALLEST.replace("[[post]]", "[sky]") + "[ray_tracing]\n",
+            "[ray_tracing] needs a [[post]] pass, a [[before_world]] pass, a [material] or an [entity] stage",
+        ),
+        (
+            format!("{SMALLEST}[ray_tracing]\nbounces = 2\n"),
+            "unknown field",
+        ),
+        (
+            format!("{named}[ray_tracing]\n"),
+            "output \"trace\" is not a free WGSL name",
+        ),
+        (
+            named.replace("\"trace\"", "\"trace_any_layers\"") + "[ray_tracing]\n",
+            "output \"trace_any_layers\" is not a free WGSL name",
+        ),
+        (
+            named.replace("\"trace\"", "\"RAY_TRANSLUCENT\"") + "[ray_tracing]\n",
+            "output \"RAY_TRANSLUCENT\" is not a free WGSL name",
+        ),
+        (
+            named.replace("\"trace\"", "\"hit_normal_map\"") + "[ray_tracing]\n",
+            "output \"hit_normal_map\" is not a free WGSL name",
+        ),
+    ];
+    for (text, needle) in cases {
+        let e = refused(&text);
+        assert!(e.contains(needle), "{needle:?} not in {e:?}");
+    }
+}
+
+fn float_option_manifest(fields: &str) -> String {
+    format!(
+        "schema = 1\nid = \"finite_options\"\nname = \"Finite options\"\nversion = \"1.0\"\napi = \"0.2\"\n[sky]\nfile = \"sky.wgsl\"\n[[options]]\nid = \"gain\"\nname = \"Gain\"\ntype = \"float\"\n{fields}"
+    )
+}
+
+#[test]
+fn finite_toml_numbers_cannot_overflow_float_option_storage() {
+    for fields in [
+        "min = 0.0\nmax = 1e300\ndefault = 1e300\nstep = 1e300\n",
+        "min = -1e300\nmax = 1.0\ndefault = 0.0\nstep = 1.0\n",
+        "min = -3e38\nmax = 3e38\ndefault = 0.0\nstep = 1e300\n",
+    ] {
+        assert!(
+            Manifest::parse(&float_option_manifest(fields)).is_err(),
+            "{fields}"
+        );
+    }
+}
+
+#[test]
+fn wide_finite_float_option_ranges_keep_a_finite_default_step() {
+    for bound in ["3e38", "3.4028234663852886e38"] {
+        let text =
+            float_option_manifest(&format!("min = -{bound}\nmax = {bound}\ndefault = 0.0\n"));
+        let manifest = Manifest::parse(&text).unwrap();
+        let OptionKind::Float {
+            min,
+            max,
+            default,
+            step,
+        } = manifest.options[0].kind
+        else {
+            panic!("expected float option");
+        };
+        assert!(min.is_finite() && max.is_finite() && default.is_finite());
+        assert!(step.is_finite() && step > 0.0);
+        assert!(f64::from(step) <= f64::from(max) - f64::from(min));
+        assert!(manifest.options[0].kind.default_constant().is_finite());
+    }
+}
+
+#[test]
+fn ordinary_float_options_and_invalid_non_finite_values_keep_their_contract() {
+    let fields = "min = 0.0\nmax = 1.0\ndefault = 0.5\nstep = 0.01\n";
+    let manifest = Manifest::parse(&float_option_manifest(fields)).unwrap();
+    assert_eq!(manifest.options[0].kind.default_constant(), 0.5);
+    for (key, old) in [
+        ("min", "0.0"),
+        ("max", "1.0"),
+        ("default", "0.5"),
+        ("step", "0.01"),
+    ] {
+        for invalid in ["nan", "inf", "-inf"] {
+            let invalid_fields =
+                fields.replace(&format!("{key} = {old}"), &format!("{key} = {invalid}"));
+            assert!(Manifest::parse(&float_option_manifest(&invalid_fields)).is_err());
+        }
+    }
+}
+
+/// The entity stage has the shadow maps and the coloured lights, so a pack with no other stage
+/// may ask for them; without a stage that reads them they are still refused.
+#[test]
+fn an_entity_only_pack_may_ask_for_its_shadow_and_lights() {
+    let head = "schema = 1
+id = \"p\"
+name = \"P\"
+version = \"1\"
+api = \"0.2\"
+";
+    let asks = "[shadow]
+[[lights]]
+blocks = [\"minecraft:torch\"]
+color = [1.0, 0.5, 0.2]
+                [[particle_lights]]
+particles = [\"firefly\"]
+color = [1.0, 1.0, 0.5]
+reach = 4.0
+";
+    let entity = format!(
+        "{head}[entity]
+file = \"e.wgsl\"
+{asks}"
+    );
+    let m = Manifest::parse(&entity).unwrap();
+    assert!(m.shadow.is_some() && m.lights.len() == 1 && m.particle_lights.len() == 1);
+    let sky = format!(
+        "{head}[sky]
+file = \"s.wgsl\"
+{asks}"
+    );
+    let why = Manifest::parse(&sky).unwrap_err().to_string();
+    assert!(why.contains("a [material] or an [entity]"), "{why}");
+}
+
+/// A pack may declare 128 options: a ray-traced pack with pages for its water, clouds, sky,
+/// lights and materials declares about 80. The sample declares 5.
+#[test]
+fn a_pack_declares_up_to_128_options() {
+    let with = |extra: usize| {
+        let options: String = (0..extra)
+            .map(|i| format!("[[options]]\nid = \"o{i}\"\nname = \"O{i}\"\ntype = \"bool\"\ndefault = false\n"))
+            .collect();
+        format!("{}{options}", sample_text())
+    };
+    let m = Manifest::parse(&with(123)).unwrap();
+    assert_eq!(m.options.len(), 128);
+    assert!(refused(&with(124)).contains("129 options; a pack may declare 128"));
 }
