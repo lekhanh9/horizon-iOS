@@ -625,7 +625,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
                 capabilities: m.capabilities,
                 id: Some(m.id),
                 version: Some(m.version),
-                api: horizon_shader_api::API.to_owned(),
+                api: m.api,
                 side: Some(m.side),
                 ..Facts::default()
             })
@@ -658,7 +658,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
             Ok(Facts {
                 id: Some(m.id),
                 version: Some(m.version),
-                api: m.api,
+                api: horizon_shader_api::API.to_owned(),
                 ..Facts::default()
             })
         }
